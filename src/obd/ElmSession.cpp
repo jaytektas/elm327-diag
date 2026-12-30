@@ -301,15 +301,43 @@ void ElmSession::runTask(IElmTransport& t, const QueuedTask& task, VehicleInfo& 
         case TaskKind::ClearDtcs: {
             std::string reply;
             bool ok = t.exchange("04", reply, 4000);
+            std::string clean = ObdDecoder::cleanAtReply(reply);
+
+            uint8_t sid = 0, nrc = 0;
+            std::string nrcMsg;
+            bool accepted = false;
+            std::string summary;
+
+            if (!ok) {
+                summary = "Clear DTCs failed: " + t.lastError();
+            } else if (ObdDecoder::decodeNegativeResponse(reply, sid, nrc, nrcMsg)) {
+                summary = "Clear DTCs refused — " + nrcMsg;
+            } else if (clean.find("44") != std::string::npos) {
+                accepted = true;
+                summary = "DTCs cleared & MIL reset (ECU replied 44).";
+            } else {
+                summary = "Unexpected reply to Mode 04: " + (clean.empty() ? "(empty)" : clean);
+            }
+
             if (onRawReply) {
                 auto cb = onRawReply;
-                std::string clean = ObdDecoder::cleanAtReply(reply);
-                jf::JMainThreadDispatcher::instance().post([cb, clean, ok] {
-                    cb("04 (Clear DTCs)", clean, ok);
+                std::string rawOut = nrcMsg.empty() ? clean : (clean + " (" + nrcMsg + ")");
+                jf::JMainThreadDispatcher::instance().post([cb, rawOut, accepted] {
+                    cb("04 (Clear DTCs)", rawOut, accepted);
                 });
             }
-            queryDtcsAndFreezeFrame(t);
-            queryReadiness(t);
+            if (onClearResult) {
+                auto cb = onClearResult;
+                jf::JMainThreadDispatcher::instance().post([cb, accepted, summary] {
+                    cb(accepted, summary);
+                });
+            }
+            if (accepted) {
+                // Give ECU NVRAM time to finish wiping codes before re-reading.
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                queryDtcsAndFreezeFrame(t);
+                queryReadiness(t);
+            }
             break;
         }
         case TaskKind::ReadReadiness:

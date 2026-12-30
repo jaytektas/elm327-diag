@@ -42,6 +42,13 @@ public:
     // Parses ELM327 ATRV reply (e.g. "14.2V") into volts.
     static bool parseBatteryVoltage(const std::string& raw, double& volts);
 
+    // Detects ISO 14229 / SAE J1979 Negative Response ("7F <sid> <nrc>") and returns a
+    // human-readable explanation if present (returns false if reply is not a 7F rejection).
+    static bool decodeNegativeResponse(const std::string& raw,
+                                       uint8_t& outSid,
+                                       uint8_t& outNrc,
+                                       std::string& outExplanation);
+
     // Trims whitespace & collapses CR/LF for clean display of AT replies.
     static std::string cleanAtReply(const std::string& raw);
 };

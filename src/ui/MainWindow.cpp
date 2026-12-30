@@ -512,6 +512,13 @@ void MainWindow::wireSessionCallbacks() {
         updateDtcDisplay(dtcs, ff);
     };
 
+    m_session.onClearResult = [this](bool accepted, std::string msg) {
+        m_win.showStatus(msg, accepted ? 4500 : 8000);
+        if (!accepted && m_dtcSummaryLabel) {
+            m_dtcSummaryLabel->setText(msg);
+        }
+    };
+
     m_session.onReadiness = [this](ReadinessReport report) {
         updateReadinessDisplay(report);
     };

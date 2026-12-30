@@ -34,6 +34,7 @@ public:
     std::function<void(VehicleInfo)>                        onVehicleInfo;
     std::function<void(std::vector<LiveSample>, double)>    onLiveBatch;   // (samples, pollHz)
     std::function<void(std::vector<DtcCode>, FreezeFrame)>  onDtcReport;
+    std::function<void(bool, std::string)>                  onClearResult; // (accepted, humanMessage)
     std::function<void(ReadinessReport)>                    onReadiness;
     std::function<void(std::string, std::string, bool)>     onRawReply;    // (cmd, reply, ok)
 

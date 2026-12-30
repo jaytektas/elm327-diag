@@ -85,6 +85,14 @@ void testDtcDecoding() {
     double railKpa = 0.0;
     assert(ObdDecoder::decodePidValue(0x23, railBytes, railKpa));
     assert(approx(railKpa, 9880.0));
+
+    // ISO 14229 Negative Response decoding: 7F 04 22 -> Conditions Not Correct
+    uint8_t sid = 0, nrc = 0;
+    std::string reason;
+    assert(ObdDecoder::decodeNegativeResponse("7F0422", sid, nrc, reason));
+    assert(sid == 0x04 && nrc == 0x22);
+    assert(reason.find("engine OFF") != std::string::npos);
+    assert(!ObdDecoder::decodeNegativeResponse("44", sid, nrc, reason));
 }
 
 void testMultiFrameVinAndReadiness() {

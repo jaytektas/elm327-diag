@@ -418,6 +418,40 @@ bool ObdDecoder::parseBatteryVoltage(const std::string& raw, double& volts) {
     return true;
 }
 
+bool ObdDecoder::decodeNegativeResponse(const std::string& raw,
+                                        uint8_t& outSid,
+                                        uint8_t& outNrc,
+                                        std::string& outExplanation) {
+    auto bytes = parseResponseBytes(raw, 0x7F, -1);
+    if (bytes.size() < 2) return false;
+    outSid = bytes[0];
+    outNrc = bytes[1];
+
+    const char* desc = "ECU rejected request";
+    switch (outNrc) {
+        case 0x10: desc = "General Reject"; break;
+        case 0x11: desc = "Service Not Supported by ECU"; break;
+        case 0x12: desc = "Sub-Function Not Supported"; break;
+        case 0x13: desc = "Incorrect Message Length or Format"; break;
+        case 0x21: desc = "ECU Busy — Retry Request"; break;
+        case 0x22:
+            desc = (outSid == 0x04)
+                ? "Conditions Not Correct — turn engine OFF with ignition ON, then retry"
+                : "Conditions Not Correct";
+            break;
+        case 0x24: desc = "Request Sequence Error"; break;
+        case 0x31: desc = "Request Out of Range"; break;
+        case 0x33: desc = "Security Access Denied"; break;
+        case 0x78: desc = "Response Pending"; break;
+        default: break;
+    }
+
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "NRC 0x%02X (service 0x%02X): %s", outNrc, outSid, desc);
+    outExplanation = buf;
+    return true;
+}
+
 std::string ObdDecoder::cleanAtReply(const std::string& raw) {
     std::string out;
     for (const auto& line : splitLines(raw)) {
