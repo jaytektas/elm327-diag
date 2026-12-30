@@ -1,0 +1,147 @@
+#include "obd/CsvLogger.h"
+#include "obd/DtcDatabase.h"
+#include "obd/ObdDecoder.h"
+#include "transport/SimulatorTransport.h"
+
+#include <cassert>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+
+using namespace elm;
+
+namespace {
+
+bool approx(double a, double b, double eps = 0.05) {
+    return std::fabs(a - b) <= eps;
+}
+
+void testPidDecoding() {
+    // RPM: 41 0C 1A F8 -> (0x1A*256 + 0xF8)/4 = 6904/4 = 1726.0
+    {
+        auto bytes = ObdDecoder::parseResponseBytes("41 0C 1A F8", 0x41, 0x0C);
+        double rpm = 0.0;
+        assert(ObdDecoder::decodePidValue(0x0C, bytes, rpm));
+        assert(approx(rpm, 1726.0));
+    }
+    // Unspaced (ATS0) Coolant Temp: 410581 -> 0x81 - 40 = 89 C
+    {
+        auto bytes = ObdDecoder::parseResponseBytes("SEARCHING...\r410581\r", 0x41, 0x05);
+        double ect = 0.0;
+        assert(ObdDecoder::decodePidValue(0x05, bytes, ect));
+        assert(approx(ect, 89.0));
+    }
+    // STFT: 41 06 80 -> 0.0%
+    {
+        auto bytes = ObdDecoder::parseResponseBytes("41 06 80", 0x41, 0x06);
+        double stft = 99.0;
+        assert(ObdDecoder::decodePidValue(0x06, bytes, stft));
+        assert(approx(stft, 0.0));
+    }
+    // Supported PIDs bitmask: 41 00 BE 3F A8 13
+    {
+        auto bytes = ObdDecoder::parseResponseBytes("41 00 BE 3F A8 13", 0x41, 0x00);
+        auto pids = ObdDecoder::decodeSupportedPids(0x00, bytes);
+        assert(!pids.empty());
+        assert(pids.front() == 0x01);
+        assert(pids.back() == 0x20);
+    }
+}
+
+void testDtcDecoding() {
+    assert(ObdDecoder::decodeDtcPair(0x01, 0x71) == "P0171");
+    assert(ObdDecoder::decodeDtcPair(0x41, 0x23) == "C0123");
+    assert(ObdDecoder::decodeDtcPair(0x82, 0x10) == "B0210");
+    assert(ObdDecoder::decodeDtcPair(0xC1, 0x00) == "U0100");
+    assert(ObdDecoder::decodeDtcPair(0x00, 0x00).empty());
+
+    // CAN response with count byte: 43 02 01 71 03 00
+    auto dtcs = ObdDecoder::decodeDtcResponse("43 02 01 71 03 00", DtcStatus::Stored);
+    assert(dtcs.size() == 2);
+    assert(dtcs[0].code == "P0171");
+    assert(dtcs[1].code == "P0300");
+    assert(DtcDatabase::lookup("P0171").find("Lean") != std::string::npos);
+
+    // Unspaced Mode 07 pending
+    auto pend = ObdDecoder::decodeDtcResponse("47010420", DtcStatus::Pending);
+    assert(pend.size() == 1);
+    assert(pend[0].code == "P0420");
+    assert(pend[0].status == DtcStatus::Pending);
+}
+
+void testMultiFrameVinAndReadiness() {
+    std::string rawVin =
+        "014\r"
+        "0: 49 02 01 4A 54 32\r"
+        "1: 42 46 32 32 4B 31 57\r"
+        "2: 30 31 32 33 34 35 36";
+    std::string vin = ObdDecoder::decodeMode09Ascii(rawVin, 0x02);
+    assert(vin == "JT2BF22K1W0123456");
+
+    auto rdBytes = ObdDecoder::parseResponseBytes("41 01 82 07 E5 04", 0x41, 0x01);
+    ReadinessReport rep;
+    assert(ObdDecoder::decodeReadiness(rdBytes, rep));
+    assert(rep.milOn);
+    assert(rep.dtcCount == 2);
+    assert(!rep.compressionIgnition);
+    assert(rep.monitors.size() >= 10);
+
+    double volts = 0.0;
+    assert(ObdDecoder::parseBatteryVoltage("14.2V", volts));
+    assert(approx(volts, 14.2));
+}
+
+void testSimulatorAndCsv() {
+    SimulatorTransport sim;
+    assert(sim.open());
+
+    std::string reply;
+    assert(sim.exchange("ATZ", reply));
+    assert(reply.find("ELM327") != std::string::npos);
+
+    assert(sim.exchange("010C", reply));
+    auto rpmBytes = ObdDecoder::parseResponseBytes(reply, 0x41, 0x0C);
+    double rpm = 0.0;
+    assert(ObdDecoder::decodePidValue(0x0C, rpmBytes, rpm));
+    assert(rpm > 500.0 && rpm < 6000.0);
+
+    assert(sim.exchange("03", reply));
+    auto dtcs = ObdDecoder::decodeDtcResponse(reply, DtcStatus::Stored);
+    assert(dtcs.size() == 2);
+
+    assert(sim.exchange("04", reply));
+    assert(sim.exchange("03", reply));
+    auto dtcsAfter = ObdDecoder::decodeDtcResponse(reply, DtcStatus::Stored);
+    assert(dtcsAfter.empty());
+
+    // CSV logger test
+    CsvLogger csv;
+    std::string tmpDir = "/tmp/elm327_test_logs";
+    assert(csv.start(tmpDir, {0x0C, 0x05}));
+    std::unordered_map<uint8_t, LiveSample> map;
+    map[0x0C] = {0x0C, "RPM", "Engine RPM", "rpm", 1500.0, 1500.0, 1500.0, 1.0, true};
+    map[0x05] = {0x05, "COOLANT", "Coolant", "C", 88.5, 88.5, 88.5, 1.0, true};
+    csv.writeRow(1.25, map);
+    std::string path = csv.filePath();
+    csv.stop();
+
+    std::ifstream ifs(path);
+    std::string header, row;
+    assert(std::getline(ifs, header));
+    assert(std::getline(ifs, row));
+    assert(header.find("RPM(rpm)") != std::string::npos);
+    assert(row.find("1500") != std::string::npos);
+    std::filesystem::remove_all(tmpDir);
+}
+
+} // namespace
+
+int main() {
+    testPidDecoding();
+    testDtcDecoding();
+    testMultiFrameVinAndReadiness();
+    testSimulatorAndCsv();
+    std::cout << "[test_obd] All OBD-II decoder, simulator & CSV tests PASSED.\n";
+    return 0;
+}
