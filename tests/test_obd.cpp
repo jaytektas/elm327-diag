@@ -1,3 +1,4 @@
+#include "obd/AppConfig.h"
 #include "obd/CsvLogger.h"
 #include "obd/DtcDatabase.h"
 #include "obd/MonitorConfig.h"
@@ -203,6 +204,53 @@ void testMonitorsAndPersistence() {
     assert(mc2.loadFromFile(cfgPath));
     assert(approx(mc2.findRule(0x05)->highWarn, 94.5));
     std::filesystem::remove(cfgPath);
+
+    // Dynamic add / remove monitor rules
+    int addedIdx = mc2.addRuleForPid(0x33); // Baro
+    assert(addedIdx >= 0 && mc2.findRule(0x33) != nullptr);
+    assert(mc2.removeRule(static_cast<size_t>(addedIdx)));
+    assert(mc2.findRule(0x33) == nullptr);
+}
+
+void testAppConfigAndUnits() {
+    AppConfig cfg;
+    cfg.tempUnit = TempUnit::Fahrenheit;
+    cfg.speedUnit = SpeedUnit::Mph;
+    cfg.pressureUnit = PressureUnit::Psi;
+    cfg.railPressureUnit = RailPressureUnit::Mpa;
+    cfg.gaugePids[1] = 0x0F; // IAT in slot 2
+    cfg.theme = ThemePreset::SunlightHighContrast;
+    cfg.uiScalePercent = 115;
+    cfg.autoConnectOnStartup = true;
+
+    // 100 C -> 212 F round-trip
+    assert(approx(cfg.toDisplayValue(0x05, 100.0), 212.0));
+    assert(approx(cfg.fromDisplayValue(0x05, 212.0), 100.0));
+    assert(cfg.displayUnit(0x05) == "F");
+
+    // 100 km/h -> 62.137 mph
+    assert(approx(cfg.toDisplayValue(0x0D, 100.0), 62.14, 0.05));
+    assert(cfg.displayUnit(0x0D) == "mph");
+
+    // 100 kPa MAP -> 14.50 psi
+    assert(approx(cfg.toDisplayValue(0x0B, 100.0), 14.50, 0.05));
+    assert(cfg.displayUnit(0x0B) == "psi");
+
+    // 100,000 kPa Rail -> 100.0 MPa
+    assert(approx(cfg.toDisplayValue(0x23, 100000.0), 100.0));
+    assert(cfg.displayUnit(0x23) == "MPa");
+
+    const std::string p = "/tmp/elm327_test_appconfig.json";
+    assert(cfg.saveToFile(p));
+    AppConfig loaded;
+    assert(loaded.loadFromFile(p));
+    assert(loaded.tempUnit == TempUnit::Fahrenheit);
+    assert(loaded.railPressureUnit == RailPressureUnit::Mpa);
+    assert(loaded.gaugePids[1] == 0x0F);
+    assert(loaded.theme == ThemePreset::SunlightHighContrast);
+    assert(loaded.uiScalePercent == 115);
+    assert(loaded.autoConnectOnStartup);
+    std::filesystem::remove(p);
 }
 
 } // namespace
@@ -213,6 +261,7 @@ int main() {
     testMultiFrameVinAndReadiness();
     testSimulatorAndCsv();
     testMonitorsAndPersistence();
-    std::cout << "[test_obd] All OBD-II decoder, monitor, simulator & CSV tests PASSED.\n";
+    testAppConfigAndUnits();
+    std::cout << "[test_obd] All OBD-II decoder, monitor, config/units, simulator & CSV tests PASSED.\n";
     return 0;
 }

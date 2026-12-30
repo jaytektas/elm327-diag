@@ -125,6 +125,11 @@ void ElmSession::resetMinMax() {
     m_resetMinMax.store(true);
 }
 
+void ElmSession::setPriorityPids(std::vector<uint8_t> pids) {
+    std::lock_guard<std::mutex> lk(m_pidMx);
+    m_priorityPids = std::move(pids);
+}
+
 bool ElmSession::initializeElm(IElmTransport& t, VehicleInfo& info) {
     std::string reply;
     // Reset ELM327; give ATZ extra time because cheap clones take ~1s to reboot.
@@ -479,18 +484,18 @@ void ElmSession::workerLoop(std::unique_ptr<IElmTransport> transport) {
         }
 
         std::vector<uint8_t> activePids;
+        std::vector<uint8_t> priorityPids;
         {
             std::lock_guard<std::mutex> lk(m_pidMx);
             activePids = m_activePids;
+            priorityPids = m_priorityPids;
         }
 
-        // Core gauge PIDs polled every sweep, plus 2 rotating secondary PIDs per sweep.
-        static const uint8_t kPriorityPids[] = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x49, 0x0B, 0x23};
+        // Configured priority PIDs (dashboard gauges + charts) polled every sweep, plus 2 rotating secondary PIDs.
         std::vector<uint8_t> sweep;
         std::vector<uint8_t> secondary;
         for (uint8_t pid : activePids) {
-            bool isPri = false;
-            for (uint8_t p : kPriorityPids) if (p == pid) { isPri = true; break; }
+            bool isPri = std::find(priorityPids.begin(), priorityPids.end(), pid) != priorityPids.end();
             if (isPri) sweep.push_back(pid);
             else       secondary.push_back(pid);
         }

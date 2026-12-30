@@ -6,11 +6,13 @@
 #include "../transport/SerialTransport.h"
 #include "../transport/SimulatorTransport.h"
 
+#include <j/config/Settings.h>
 #include <j/core/Dialog.h>
+#include <j/core/JStyle.h>
 #include <j/core/Log.h>
 #include <j/core/MainThreadDispatcher.h>
-#include <j/core/JStyle.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -25,22 +27,96 @@ std::string fmtNum(double v, int decimals) {
     return buf;
 }
 
-std::string defaultLogDir() {
+std::string configDirPath() {
     if (const char* home = std::getenv("HOME"); home && *home) {
-        return std::string(home) + "/ELM327-logs";
+        return std::string(home) + "/.config/elm327-diag";
     }
-    return "./logs";
-}
-
-std::string defaultMonitorsPath() {
-    if (const char* home = std::getenv("HOME"); home && *home) {
-        return std::string(home) + "/.config/elm327-diag/monitors.json";
-    }
-    return "./monitors.json";
+    return ".";
 }
 
 jf::JColor colorFromStyle(const uint8_t rgba[4]) {
     return jf::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+}
+
+int pidCatalogIndex(uint8_t pid) {
+    const auto& cat = ObdDecoder::pidCatalog();
+    for (size_t i = 0; i < cat.size(); ++i) {
+        if (cat[i].pid == pid) return static_cast<int>(i);
+    }
+    return 0;
+}
+
+jf::JSerialPort::JBaudRate toSerialBaud(int baud) {
+    switch (baud) {
+        case 9600:   return jf::JSerialPort::JBaudRate::B9600_;
+        case 19200:  return jf::JSerialPort::JBaudRate::B19200_;
+        case 57600:  return jf::JSerialPort::JBaudRate::B57600_;
+        case 115200: return jf::JSerialPort::JBaudRate::B115200_;
+        default:     return jf::JSerialPort::JBaudRate::B38400_;
+    }
+}
+
+void setRgba(uint8_t dst[4], uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
+    dst[0] = r; dst[1] = g; dst[2] = b; dst[3] = a;
+}
+
+jf::JStyle buildThemeStyle(ThemePreset preset) {
+    jf::JStyle s; // Default Dark JFramework theme
+    if (preset == ThemePreset::SunlightHighContrast) {
+        // High-contrast light/daylight scheme for bright cab / outdoor viewing
+        setRgba(s.Surface0,        240, 242, 246);
+        setRgba(s.Surface1,        252, 253, 255);
+        setRgba(s.Surface2,        226, 230, 238);
+        setRgba(s.Surface3,        205, 212, 224);
+        setRgba(s.Border,          120, 128, 142);
+        setRgba(s.TextPrimary,      14,  18,  24);
+        setRgba(s.TextSecondary,    62,  70,  84);
+        setRgba(s.ControlText,      16,  20,  28);
+        setRgba(s.FieldText,        16,  20,  28);
+        setRgba(s.LabelText,        28,  34,  44);
+        setRgba(s.MutedText,        95, 104, 118);
+        setRgba(s.FieldPlaceholder,120, 128, 140);
+        setRgba(s.InputFieldBg,    255, 255, 255);
+        setRgba(s.PopupBg,         248, 250, 252);
+        setRgba(s.PopupInnerBg,    252, 253, 255, 252);
+        setRgba(s.PopupItemText,    18,  22,  30);
+        setRgba(s.TitleBar,        224, 228, 236);
+        setRgba(s.TitleBarText,     18,  22,  30);
+        setRgba(s.DialogBg,        244, 246, 250);
+        setRgba(s.DialogTitleBg,   224, 228, 236);
+        setRgba(s.ChartBg,         252, 253, 255);
+        setRgba(s.ChartTitleText,   18,  22,  30);
+        setRgba(s.ChartAxisText,    60,  68,  82);
+        setRgba(s.Accent,            0,  96, 214);
+        setRgba(s.Success,          18, 138,  52);
+        setRgba(s.Warning,         196, 106,   0);
+        setRgba(s.Danger,          206,  32,  24);
+    } else if (preset == ThemePreset::NightRed) {
+        // Low-glare night driving cockpit palette
+        setRgba(s.Surface0,         10,   6,   6);
+        setRgba(s.Surface1,         20,  11,  11);
+        setRgba(s.Surface2,         34,  18,  18);
+        setRgba(s.Surface3,         48,  24,  24);
+        setRgba(s.Border,           88,  42,  42);
+        setRgba(s.TextPrimary,     245, 196, 192);
+        setRgba(s.TextSecondary,   184, 128, 124);
+        setRgba(s.ControlText,     240, 188, 184);
+        setRgba(s.FieldText,       240, 188, 184);
+        setRgba(s.LabelText,       225, 168, 164);
+        setRgba(s.MutedText,       148,  98,  96);
+        setRgba(s.InputFieldBg,     14,   8,   8);
+        setRgba(s.TitleBar,         16,   9,   9);
+        setRgba(s.TitleBarText,    235, 175, 170);
+        setRgba(s.ChartBg,          14,   8,   8);
+        setRgba(s.ChartTitleText,  240, 188, 184);
+        setRgba(s.ChartAxisText,   178, 122, 118);
+        setRgba(s.Accent,          224,  68,  48);
+        setRgba(s.PrimaryBtnBg,    185,  46,  34);
+        setRgba(s.Success,          96, 190,  96);
+        setRgba(s.Warning,         245, 155,  24);
+        setRgba(s.Danger,          255,  54,  48);
+    }
+    return s;
 }
 
 } // namespace
@@ -50,11 +126,15 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
                        std::function<void()> onCheckUpdates)
     : m_app(app), m_win(win), m_graph(app.sceneGraph()), m_onCheckUpdates(std::move(onCheckUpdates))
 {
-    m_monitorsPath = defaultMonitorsPath();
+    m_configPath   = configDirPath() + "/config.json";
+    m_monitorsPath = configDirPath() + "/monitors.json";
+
+    m_config.loadFromFile(m_configPath);
     if (!m_monitors.loadFromFile(m_monitorsPath)) {
         m_monitors.applyPreset(MonitorPreset::DieselBreakIn);
     }
 
+    applyThemeAndScale();
     buildToolbar();
 
     const float pad = jf::JStyle::current().fieldPadding;
@@ -79,6 +159,7 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
     buildDtcTab();
     buildReadinessTab();
     buildConsoleTab();
+    buildSettingsTab();
 
     m_tabs->addTab("Live Dashboard", m_dashPage.get());
     m_tabs->addTab("Monitors & Alerts", m_monitorPage.get());
@@ -86,12 +167,23 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
     m_tabs->addTab("Fault Codes (DTCs)", m_dtcPage.get());
     m_tabs->addTab("Readiness & ECU", m_readinessPage.get());
     m_tabs->addTab("Raw AT/OBD Console", m_consolePage.get());
+    m_tabs->addTab("Settings", m_settingsPage.get());
 
-    applyMonitorRulesToGauges();
-    refreshMonitorsTable();
-    loadRuleIntoEditor(0);
+    m_tabs->onTabChanged.connect([this](int idx) {
+        if (idx >= 0 && idx <= 6 && m_config.activeTab != idx) {
+            m_config.activeTab = idx;
+            m_config.saveToFile(m_configPath);
+        }
+    });
+    if (m_config.activeTab >= 0 && m_config.activeTab < m_tabs->tabCount()) {
+        m_tabs->setActiveTab(m_config.activeTab);
+    }
 
     m_win.setCentralWidget(m_rootContainer.get());
+
+    applyAllConfigToUi();
+    loadRuleIntoEditor(0);
+    loadConfigIntoSettingsUi();
 
     m_win.setStatusText("Ready — plug in your ELM327, turn ignition ON, pick adapter above and click Connect.");
     m_win.setLiveStatus([this]() -> std::string {
@@ -114,10 +206,32 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
 }
 
 MainWindow::~MainWindow() {
+    m_config.saveToFile(m_configPath);
+    m_monitors.saveToFile(m_monitorsPath);
     m_session.disconnect();
     if (m_scanThread.joinable()) {
         m_scanThread.join();
     }
+}
+
+void MainWindow::applyThemeAndScale() {
+    jf::JStyle::apply(buildThemeStyle(m_config.theme));
+    const float scale = std::clamp(m_config.uiScalePercent, 80, 160) / 100.0f;
+    m_win.setUiScale(scale);
+}
+
+void MainWindow::applyAllConfigToUi() {
+    m_session.setPriorityPids(m_config.priorityPids());
+    applyMonitorRulesToGauges();
+    refreshMonitorsTable();
+    loadRuleIntoEditor(m_selectedRuleIdx);
+    configureChartSeries();
+    if (!m_lastSamples.empty()) {
+        updateLiveDisplay(m_lastSamples, m_lastPollHz);
+    }
+    jf::JSettings::instance().set("updates.checkOnStartup", m_config.checkUpdatesOnStartup);
+    jf::JSettings::instance().set("updates.beta", m_config.includeBetaUpdates);
+    jf::JSettings::instance().saveJson();
 }
 
 void MainWindow::buildToolbar() {
@@ -172,7 +286,7 @@ void MainWindow::buildDashboardTab() {
               ->setAlignItems(jf::JAlignItems::Stretch)
               ->setShrinkStretchyFirst(true);
 
-    // Top: 8 radial automotive gauges in a 4x2 grid (all driven by MonitorConfig rules)
+    // Top: 8 configurable radial automotive gauges in a 4x2 grid
     auto gaugeGrid = std::make_unique<jf::JContainer>(m_graph);
     gaugeGrid->setLayoutMode(jf::JLayoutMode::Grid)
              ->setColumns(4)
@@ -181,18 +295,13 @@ void MainWindow::buildDashboardTab() {
     gaugeGrid->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     gaugeGrid->setVSizePolicy(jf::JSizePolicyMode::Preferred, 0);
 
-    m_rpmGauge      = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Engine RPM",        "rpm",  0,   5000, 0,   3200,   3800, true));
-    m_speedGauge    = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Vehicle Speed",     "km/h", 0,    180, 0,    115,    135, true));
-    m_coolantGauge  = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Coolant Temp",      "C",    0,    120, 1,     96,    104, true));
-    m_loadGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Engine Load",       "%",    0,    100, 1,     82,     93, true));
-    m_throttleGauge = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Accel Pedal / TPS", "%",    0,    100, 1,     90,     98, false));
-    m_mapGauge      = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Intake MAP",        "kPa",  0,    255, 0,    205,    230, true));
-    m_railGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Fuel Rail Press.",  "kPa",  0, 170000, 0, 145000, 160000, true));
-    m_voltGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Battery Voltage",   "V",    9,     16, 2,   14.8,   15.3, true));
-
+    for (size_t i = 0; i < m_gauges.size(); ++i) {
+        m_gauges[i] = gaugeGrid->add(
+            std::make_unique<GaugeWidget>(m_graph, "Gauge " + std::to_string(i + 1), "", 0, 100, 1));
+    }
     m_dashPage->add(std::move(gaugeGrid));
 
-    // Bottom: live sensor readout grid
+    // Bottom: live sensor readout grid (displayed in active units)
     auto grid = std::make_unique<jf::JDataGrid>(
         m_graph, std::vector<std::string>{"PID", "Sensor", "Value", "Min", "Max", "Unit"});
     grid->setColumnWidths({70.f, 280.f, 110.f, 100.f, 100.f, 80.f});
@@ -217,21 +326,20 @@ void MainWindow::buildMonitorsTab() {
     m_monitorPage = std::make_unique<jf::JContainer>(m_graph);
     m_monitorPage->setLayoutMode(jf::JLayoutMode::Flex)
                  ->setDirection(jf::JFlexDirection::Column)
-                 ->setGap(pad * 0.75f)
+                 ->setGap(pad * 0.7f)
                  ->setPadding(jf::JEdges(pad))
                  ->setAlignItems(jf::JAlignItems::Stretch)
                  ->setShrinkStretchyFirst(true);
 
-    // Preset & alert acknowledgement strip
+    // Top row: presets + add/remove sensor + alert controls
     auto topRow = std::make_unique<jf::JContainer>(m_graph);
     topRow->setLayoutMode(jf::JLayoutMode::Flex)
           ->setDirection(jf::JFlexDirection::JRow)
-          ->setGap(pad)
+          ->setGap(pad * 0.75f)
           ->setAlignItems(jf::JAlignItems::Center);
     m_graph.getLayout(topRow->getNodeId()).boundingBox.height = jf::JStyle::current().controlHeight + 6.0f;
     topRow->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
 
-    topRow->add(std::make_unique<jf::JLabel>(m_graph, "Profile Preset:", 100.0f));
     auto pCombo = std::make_unique<jf::JComboBox>(
         m_graph,
         std::vector<std::string>{
@@ -239,12 +347,12 @@ void MainWindow::buildMonitorsTab() {
             MonitorConfig::presetName(MonitorPreset::DieselNormal),
             MonitorConfig::presetName(MonitorPreset::PetrolStd)
         },
-        245.0f);
+        215.0f);
     pCombo->setMode(jf::JComboBoxMode::Popup);
     pCombo->setCurrentIndex(0);
     m_presetCombo = topRow->add(std::move(pCombo));
 
-    auto applyPresetBtn = std::make_unique<jf::JButton>(m_graph, "Apply Preset", 110.0f);
+    auto applyPresetBtn = std::make_unique<jf::JButton>(m_graph, "Apply Preset", 104.0f);
     applyPresetBtn->onClicked.connect([this] {
         int idx = std::clamp(m_presetCombo->currentIndex(), 0, 2);
         auto preset = static_cast<MonitorPreset>(idx);
@@ -252,13 +360,56 @@ void MainWindow::buildMonitorsTab() {
         m_monitors.saveToFile(m_monitorsPath);
         applyMonitorRulesToGauges();
         refreshMonitorsTable();
-        loadRuleIntoEditor(std::min(m_selectedRuleIdx, static_cast<int>(m_monitors.rules().size()) - 1));
+        loadRuleIntoEditor(0);
         refreshBanner();
         m_win.showStatus(std::string("Applied monitor preset: ") + MonitorConfig::presetName(preset), 3500);
     });
     topRow->add(std::move(applyPresetBtn));
 
-    auto ackBtn = std::make_unique<jf::JButton>(m_graph, "Acknowledge Alerts", 145.0f);
+    std::vector<std::string> catLabels;
+    for (const auto& def : ObdDecoder::pidCatalog()) {
+        catLabels.push_back(def.id + " - " + def.name);
+    }
+    auto addPidCombo = std::make_unique<jf::JComboBox>(m_graph, catLabels, 200.0f);
+    addPidCombo->setMode(jf::JComboBoxMode::Popup);
+    addPidCombo->setCurrentIndex(0);
+    m_addMonitorPidCombo = topRow->add(std::move(addPidCombo));
+
+    auto addMonBtn = std::make_unique<jf::JButton>(m_graph, "+ Add", 70.0f);
+    addMonBtn->onClicked.connect([this] {
+        int ci = m_addMonitorPidCombo->currentIndex();
+        const auto& cat = ObdDecoder::pidCatalog();
+        if (ci < 0 || ci >= static_cast<int>(cat.size())) return;
+        int idx = m_monitors.addRuleForPid(cat[static_cast<size_t>(ci)].pid);
+        if (idx >= 0) {
+            m_monitors.saveToFile(m_monitorsPath);
+            applyMonitorRulesToGauges();
+            refreshMonitorsTable();
+            loadRuleIntoEditor(idx);
+            m_win.showStatus("Monitoring " + cat[static_cast<size_t>(ci)].name, 2500);
+        }
+    });
+    topRow->add(std::move(addMonBtn));
+
+    auto remMonBtn = std::make_unique<jf::JButton>(m_graph, "Remove", 78.0f);
+    remMonBtn->onClicked.connect([this] {
+        if (m_selectedRuleIdx >= 0 && m_selectedRuleIdx < static_cast<int>(m_monitors.rules().size())) {
+            std::string name = m_monitors.rules()[static_cast<size_t>(m_selectedRuleIdx)].name;
+            m_monitors.removeRule(static_cast<size_t>(m_selectedRuleIdx));
+            m_monitors.saveToFile(m_monitorsPath);
+            if (m_selectedRuleIdx >= static_cast<int>(m_monitors.rules().size())) {
+                m_selectedRuleIdx = std::max(0, static_cast<int>(m_monitors.rules().size()) - 1);
+            }
+            applyMonitorRulesToGauges();
+            refreshMonitorsTable();
+            loadRuleIntoEditor(m_selectedRuleIdx);
+            refreshBanner();
+            m_win.showStatus("Removed monitor: " + name, 2500);
+        }
+    });
+    topRow->add(std::move(remMonBtn));
+
+    auto ackBtn = std::make_unique<jf::JButton>(m_graph, "Acknowledge Alerts", 142.0f);
     ackBtn->onClicked.connect([this] {
         m_monitors.acknowledgeLatched();
         refreshMonitorsTable();
@@ -267,7 +418,7 @@ void MainWindow::buildMonitorsTab() {
     });
     topRow->add(std::move(ackBtn));
 
-    auto clearLogBtn = std::make_unique<jf::JButton>(m_graph, "Clear Alert Log", 120.0f);
+    auto clearLogBtn = std::make_unique<jf::JButton>(m_graph, "Clear Log", 86.0f);
     clearLogBtn->onClicked.connect([this] {
         if (m_alertLog) m_alertLog->setText("");
     });
@@ -277,7 +428,7 @@ void MainWindow::buildMonitorsTab() {
 
     m_monitorPage->add(std::make_unique<jf::JLabel>(
         m_graph,
-        "Click any sensor row below to customize its gauge scale (Min..Max) and Low/High Warning & Danger alerts. Changes save automatically and update the Dashboard gauges live.",
+        "Click any sensor row to customize its gauge scale (Min..Max) and Low/High Warning & Danger alerts in your active display units. Changes persist automatically.",
         1040.0f));
 
     // Monitor table
@@ -314,7 +465,7 @@ void MainWindow::buildMonitorsTab() {
     m_graph.getLayout(editRow1->getNodeId()).boundingBox.height = jf::JStyle::current().controlHeight + 4.0f;
     editRow1->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
 
-    m_ruleEditTitle  = editRow1->add(std::make_unique<jf::JLabel>(m_graph, "Editing: Coolant Temperature", 250.0f));
+    m_ruleEditTitle  = editRow1->add(std::make_unique<jf::JLabel>(m_graph, "Editing: Coolant Temperature", 260.0f));
     m_ruleEnabledChk = editRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Monitor Active", 130.0f));
     m_ruleHasLowChk  = editRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Low Alerts", 110.0f));
     m_ruleHasHighChk = editRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "High Alerts", 110.0f));
@@ -324,7 +475,7 @@ void MainWindow::buildMonitorsTab() {
     editRow1->add(std::move(saveRuleBtn));
     m_monitorPage->add(std::move(editRow1));
 
-    // Rule Editor Row 2: numeric thresholds (Min, Max, Low Warn, Low Danger, High Warn, High Danger)
+    // Rule Editor Row 2: numeric thresholds (in active display units!)
     auto editRow2 = std::make_unique<jf::JContainer>(m_graph);
     editRow2->setLayoutMode(jf::JLayoutMode::Flex)
             ->setDirection(jf::JFlexDirection::JRow)
@@ -335,7 +486,7 @@ void MainWindow::buildMonitorsTab() {
 
     auto addSpin = [&](const char* lbl, float lw) -> jf::JDoubleSpinBox* {
         editRow2->add(std::make_unique<jf::JLabel>(m_graph, lbl, lw));
-        return editRow2->add(std::make_unique<jf::JDoubleSpinBox>(m_graph, -500.0, 250000.0, 1.0, 1, 96.0f));
+        return editRow2->add(std::make_unique<jf::JDoubleSpinBox>(m_graph, -500.0, 250000.0, 1.0, 2, 96.0f));
     };
 
     m_ruleMinSpin        = addSpin("Min:", 34.0f);
@@ -348,7 +499,7 @@ void MainWindow::buildMonitorsTab() {
 
     // Alert history log
     m_monitorPage->add(std::make_unique<jf::JLabel>(m_graph, "Alert Event Log (recorded whenever a monitored sensor crosses Warning or Danger):", 700.0f));
-    auto alog = std::make_unique<jf::JTextArea>(m_graph, "No alerts triggered yet — all monitored sensors within safe range.", 800.0f, 110.0f);
+    auto alog = std::make_unique<jf::JTextArea>(m_graph, "No alerts triggered yet — all monitored sensors within safe range.", 800.0f, 100.0f);
     alog->setReadOnly(true);
     alog->setMouseSelection(true);
     alog->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
@@ -367,7 +518,6 @@ void MainWindow::buildChartsTab() {
                ->setAlignItems(jf::JAlignItems::Stretch)
                ->setShrinkStretchyFirst(true);
 
-    // Controls strip
     auto ctrlRow = std::make_unique<jf::JContainer>(m_graph);
     ctrlRow->setLayoutMode(jf::JLayoutMode::Flex)
            ->setDirection(jf::JFlexDirection::JRow)
@@ -384,20 +534,20 @@ void MainWindow::buildChartsTab() {
     ctrlRow->add(std::make_unique<jf::JLabel>(m_graph, "Left Axis:", 72.0f));
     auto pCombo = std::make_unique<jf::JComboBox>(m_graph, pidLabels, 230.0f);
     pCombo->setMode(jf::JComboBoxMode::Popup);
-    pCombo->setCurrentIndex(0); // RPM
+    pCombo->setCurrentIndex(pidCatalogIndex(m_config.chartPrimaryPid));
     m_primaryPidCombo = ctrlRow->add(std::move(pCombo));
 
     ctrlRow->add(std::make_unique<jf::JLabel>(m_graph, "Right Axis:", 78.0f));
     auto sCombo = std::make_unique<jf::JComboBox>(m_graph, pidLabels, 230.0f);
     sCombo->setMode(jf::JComboBoxMode::Popup);
-    sCombo->setCurrentIndex(2); // Coolant Temp
+    sCombo->setCurrentIndex(pidCatalogIndex(m_config.chartSecondaryPid));
     m_secondaryPidCombo = ctrlRow->add(std::move(sCombo));
 
     ctrlRow->add(std::make_unique<jf::JLabel>(m_graph, "Window:", 58.0f));
     auto wCombo = std::make_unique<jf::JComboBox>(
         m_graph, std::vector<std::string>{"30 s", "60 s", "180 s", "300 s"}, 90.0f);
     wCombo->setMode(jf::JComboBoxMode::Popup);
-    wCombo->setCurrentIndex(1); // 60 s
+    wCombo->setCurrentIndex(std::clamp(m_config.chartWindowIdx, 0, 3));
     m_windowCombo = ctrlRow->add(std::move(wCombo));
 
     auto pauseBtn = std::make_unique<jf::JButton>(m_graph, "Pause", 84.0f);
@@ -414,28 +564,34 @@ void MainWindow::buildChartsTab() {
 
     m_chartPage->add(std::make_unique<jf::JLabel>(
         m_graph,
-        "Telemetry Charts: Pick any two sensors for Left/Right Y-axes. Hover for exact values, scroll wheel to zoom X-axis, or click Record CSV above to log to ~/ELM327-logs/.",
-        980.0f));
+        "Telemetry Charts: Pick any two sensors for Left/Right Y-axes (saved automatically). Hover for values, scroll wheel to zoom X-axis, or click Record CSV above.",
+        1000.0f));
 
     m_chartWidget = m_chartPage->add(std::make_unique<ChartWidget>(m_graph, 800.0f, 460.0f));
 
     m_primaryPidCombo->onIndexChanged.connect([this](int idx) {
         const auto& cat = ObdDecoder::pidCatalog();
         if (idx >= 0 && idx < static_cast<int>(cat.size())) {
-            m_primaryPid = cat[static_cast<size_t>(idx)].pid;
+            m_config.chartPrimaryPid = cat[static_cast<size_t>(idx)].pid;
+            m_config.saveToFile(m_configPath);
+            m_session.setPriorityPids(m_config.priorityPids());
             configureChartSeries();
         }
     });
     m_secondaryPidCombo->onIndexChanged.connect([this](int idx) {
         const auto& cat = ObdDecoder::pidCatalog();
         if (idx >= 0 && idx < static_cast<int>(cat.size())) {
-            m_secondaryPid = cat[static_cast<size_t>(idx)].pid;
+            m_config.chartSecondaryPid = cat[static_cast<size_t>(idx)].pid;
+            m_config.saveToFile(m_configPath);
+            m_session.setPriorityPids(m_config.priorityPids());
             configureChartSeries();
         }
     });
     m_windowCombo->onIndexChanged.connect([this](int idx) {
         static const double kWindows[4] = {30.0, 60.0, 180.0, 300.0};
         if (idx >= 0 && idx < 4) {
+            m_config.chartWindowIdx = idx;
+            m_config.saveToFile(m_configPath);
             m_chartWidget->chart().setXWindow(kWindows[idx]);
             m_chartWidget->chart().setAutoX(true);
             m_chartWidget->invalidateChart();
@@ -450,6 +606,7 @@ void MainWindow::buildChartsTab() {
 }
 
 void MainWindow::configureChartSeries() {
+    if (!m_chartWidget) return;
     auto& c = m_chartWidget->chart();
     c.clearSeries();
     c.setTitle("Live OBD-II Telemetry");
@@ -460,20 +617,22 @@ void MainWindow::configureChartSeries() {
     c.setShowAxes(true);
 
     static const double kWindows[4] = {30.0, 60.0, 180.0, 300.0};
-    int wIdx = std::clamp(m_windowCombo ? m_windowCombo->currentIndex() : 1, 0, 3);
+    int wIdx = std::clamp(m_config.chartWindowIdx, 0, 3);
     c.setXWindow(kWindows[wIdx]);
 
-    const PidDefinition* p1 = ObdDecoder::findPid(m_primaryPid);
-    const PidDefinition* p2 = ObdDecoder::findPid(m_secondaryPid);
+    const PidDefinition* p1 = ObdDecoder::findPid(m_config.chartPrimaryPid);
+    const PidDefinition* p2 = ObdDecoder::findPid(m_config.chartSecondaryPid);
+    const std::string u1 = m_config.displayUnit(m_config.chartPrimaryPid);
+    const std::string u2 = m_config.displayUnit(m_config.chartSecondaryPid);
     const auto& st = jf::JStyle::current();
 
-    std::string l1 = p1 ? (p1->name + " (" + p1->unit + ")") : "Primary";
-    std::string l2 = p2 ? (p2->name + " (" + p2->unit + ")") : "Secondary";
+    std::string l1 = p1 ? (p1->name + " (" + u1 + ")") : "Primary";
+    std::string l2 = p2 ? (p2->name + " (" + u2 + ")") : "Secondary";
 
     m_primarySeries   = c.addSeries(l1, colorFromStyle(st.Accent), 2.2f, true);
     m_secondarySeries = c.addSeries(l2, colorFromStyle(st.Warning), 2.2f, false);
     c.series(m_secondarySeries).secondary = true;
-    c.setAxisTitles("Time (s)", p1 ? p1->unit : "", p2 ? p2->unit : "");
+    c.setAxisTitles("Time (s)", u1, u2);
     m_chartWidget->invalidateChart();
 }
 
@@ -645,7 +804,6 @@ void MainWindow::buildConsoleTab() {
                  ->setAlignItems(jf::JAlignItems::Stretch)
                  ->setShrinkStretchyFirst(true);
 
-    // Quick preset command bar
     auto quickRow = std::make_unique<jf::JContainer>(m_graph);
     quickRow->setLayoutMode(jf::JLayoutMode::Flex)
             ->setDirection(jf::JFlexDirection::JRow)
@@ -681,7 +839,6 @@ void MainWindow::buildConsoleTab() {
         "Raw ELM327 Terminal: AT commands talk to the dongle (ATI=firmware, ATRV=battery V, ATDP=protocol). Hex commands talk to the ECU (010C=RPM, 0105=Coolant, 03=Read DTCs, 04=Clear DTCs).",
         980.0f));
 
-    // Read-only terminal output
     auto logView = std::make_unique<jf::JTextArea>(m_graph, "Raw ELM327 AT / OBD-II replies appear here...", 800.0f, 400.0f);
     logView->setReadOnly(true);
     logView->setMouseSelection(true);
@@ -689,7 +846,6 @@ void MainWindow::buildConsoleTab() {
     logView->setVSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     m_consoleLog = m_consolePage->add(std::move(logView));
 
-    // Bottom command input bar
     auto inputRow = std::make_unique<jf::JContainer>(m_graph);
     inputRow->setLayoutMode(jf::JLayoutMode::Flex)
             ->setDirection(jf::JFlexDirection::JRow)
@@ -710,6 +866,236 @@ void MainWindow::buildConsoleTab() {
     m_consolePage->add(std::move(inputRow));
 }
 
+void MainWindow::buildSettingsTab() {
+    const float pad = jf::JStyle::current().fieldPadding;
+
+    m_settingsPage = std::make_unique<jf::JContainer>(m_graph);
+    m_settingsPage->setLayoutMode(jf::JLayoutMode::Flex)
+                  ->setDirection(jf::JFlexDirection::Column)
+                  ->setGap(pad)
+                  ->setPadding(jf::JEdges(pad))
+                  ->setAlignItems(jf::JAlignItems::Stretch);
+
+    auto makeRow = [&](float extraH = 6.0f) {
+        auto row = std::make_unique<jf::JContainer>(m_graph);
+        row->setLayoutMode(jf::JLayoutMode::Flex)
+           ->setDirection(jf::JFlexDirection::JRow)
+           ->setGap(pad)
+           ->setAlignItems(jf::JAlignItems::Center);
+        m_graph.getLayout(row->getNodeId()).boundingBox.height = jf::JStyle::current().controlHeight + extraH;
+        row->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
+        return row;
+    };
+
+    // ---- Section 1: Display Units ----
+    m_settingsPage->add(std::make_unique<jf::JLabel>(
+        m_graph, "Display Units (applies immediately to Dashboard gauges, Sensor tables, Monitors, and Telemetry Charts):", 900.0f));
+
+    auto unitRow = makeRow();
+    unitRow->add(std::make_unique<jf::JLabel>(m_graph, "Temperature:", 86.0f));
+    auto tCombo = std::make_unique<jf::JComboBox>(m_graph, std::vector<std::string>{"Celsius (C)", "Fahrenheit (F)"}, 130.0f);
+    tCombo->setMode(jf::JComboBoxMode::Popup);
+    m_tempUnitCombo = unitRow->add(std::move(tCombo));
+
+    unitRow->add(std::make_unique<jf::JLabel>(m_graph, "Speed:", 50.0f));
+    auto sCombo = std::make_unique<jf::JComboBox>(m_graph, std::vector<std::string>{"km/h", "mph"}, 95.0f);
+    sCombo->setMode(jf::JComboBoxMode::Popup);
+    m_speedUnitCombo = unitRow->add(std::move(sCombo));
+
+    unitRow->add(std::make_unique<jf::JLabel>(m_graph, "Boost / MAP:", 86.0f));
+    auto pCombo = std::make_unique<jf::JComboBox>(m_graph, std::vector<std::string>{"kPa", "bar", "psi"}, 95.0f);
+    pCombo->setMode(jf::JComboBoxMode::Popup);
+    m_pressUnitCombo = unitRow->add(std::move(pCombo));
+
+    unitRow->add(std::make_unique<jf::JLabel>(m_graph, "Fuel Rail:", 68.0f));
+    auto rCombo = std::make_unique<jf::JComboBox>(m_graph, std::vector<std::string>{"kPa", "MPa", "bar", "psi"}, 95.0f);
+    rCombo->setMode(jf::JComboBoxMode::Popup);
+    m_railUnitCombo = unitRow->add(std::move(rCombo));
+    m_settingsPage->add(std::move(unitRow));
+
+    // ---- Section 2: Appearance ----
+    m_settingsPage->add(std::make_unique<jf::JLabel>(m_graph, "Appearance & Readability (switch for bright sunlight or low-glare night driving):", 750.0f));
+    auto appRow = makeRow();
+    appRow->add(std::make_unique<jf::JLabel>(m_graph, "Theme:", 56.0f));
+    auto thCombo = std::make_unique<jf::JComboBox>(
+        m_graph, std::vector<std::string>{"Dark (Default)", "Sunlight High-Contrast", "Night Red (Low Glare)"}, 210.0f);
+    thCombo->setMode(jf::JComboBoxMode::Popup);
+    m_themeCombo = appRow->add(std::move(thCombo));
+
+    appRow->add(std::make_unique<jf::JLabel>(m_graph, "UI Scale:", 64.0f));
+    auto scCombo = std::make_unique<jf::JComboBox>(
+        m_graph, std::vector<std::string>{"85%", "100%", "115%", "125%", "140%"}, 95.0f);
+    scCombo->setMode(jf::JComboBoxMode::Popup);
+    m_scaleCombo = appRow->add(std::move(scCombo));
+    m_settingsPage->add(std::move(appRow));
+
+    // ---- Section 3: Customizable 8 Dashboard Gauge Slots ----
+    m_settingsPage->add(std::make_unique<jf::JLabel>(
+        m_graph, "Live Dashboard Gauge Slots (choose any sensor for each of the 8 radial gauges; assigned gauges are fast-polled):", 960.0f));
+
+    std::vector<std::string> pidLabels;
+    for (const auto& def : ObdDecoder::pidCatalog()) {
+        pidLabels.push_back(def.id + " - " + def.name);
+    }
+
+    auto slotGrid = std::make_unique<jf::JContainer>(m_graph);
+    slotGrid->setLayoutMode(jf::JLayoutMode::Grid)
+            ->setColumns(4)
+            ->setGap(pad * 0.75f);
+    m_graph.getLayout(slotGrid->getNodeId()).minHeight = 90.0f;
+    slotGrid->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    slotGrid->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
+
+    for (size_t i = 0; i < 8; ++i) {
+        auto cell = std::make_unique<jf::JContainer>(m_graph);
+        cell->setLayoutMode(jf::JLayoutMode::Flex)
+            ->setDirection(jf::JFlexDirection::Column)
+            ->setGap(2.0f)
+            ->setAlignItems(jf::JAlignItems::Stretch);
+        cell->add(std::make_unique<jf::JLabel>(m_graph, "Gauge " + std::to_string(i + 1) + ":", 90.0f));
+        auto cb = std::make_unique<jf::JComboBox>(m_graph, pidLabels, 220.0f);
+        cb->setMode(jf::JComboBoxMode::Popup);
+        cb->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+        m_gaugeSlotCombos[i] = cell->add(std::move(cb));
+        slotGrid->add(std::move(cell));
+    }
+    m_settingsPage->add(std::move(slotGrid));
+
+    // ---- Section 4: Connection, Logging, Alerts & Updates ----
+    m_settingsPage->add(std::make_unique<jf::JLabel>(m_graph, "Connection, Logging, Alerts & Updates:", 500.0f));
+
+    auto chkRow1 = makeRow(4.0f);
+    m_autoConnectChk    = chkRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Auto-connect last adapter on startup", 265.0f));
+    m_autoCsvConnectChk = chkRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Auto-start CSV on connect", 215.0f));
+    m_autoCsvAlertChk   = chkRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Auto-start CSV on alert", 200.0f));
+    m_alertBeepChk      = chkRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Audible alert beep", 160.0f));
+    m_settingsPage->add(std::move(chkRow1));
+
+    auto chkRow2 = makeRow(4.0f);
+    m_checkUpdatesChk = chkRow2->add(std::make_unique<jf::JCheckBox>(m_graph, "Check GitHub for updates on startup", 265.0f));
+    m_betaUpdatesChk  = chkRow2->add(std::make_unique<jf::JCheckBox>(m_graph, "Include beta pre-releases", 210.0f));
+    chkRow2->add(std::make_unique<jf::JLabel>(m_graph, "RFCOMM Ch:", 88.0f));
+    auto rfCombo = std::make_unique<jf::JComboBox>(m_graph, std::vector<std::string>{"1", "2", "3", "4"}, 64.0f);
+    rfCombo->setMode(jf::JComboBoxMode::Popup);
+    m_rfcommChCombo = chkRow2->add(std::move(rfCombo));
+
+    chkRow2->add(std::make_unique<jf::JLabel>(m_graph, "Serial Baud:", 86.0f));
+    auto bdCombo = std::make_unique<jf::JComboBox>(m_graph, std::vector<std::string>{"38400", "115200", "9600", "57600"}, 96.0f);
+    bdCombo->setMode(jf::JComboBoxMode::Popup);
+    m_serialBaudCombo = chkRow2->add(std::move(bdCombo));
+    m_settingsPage->add(std::move(chkRow2));
+
+    auto dirRow = makeRow();
+    dirRow->add(std::make_unique<jf::JLabel>(m_graph, "CSV Log Folder:", 110.0f));
+    auto dirEdit = std::make_unique<jf::JLineEdit>(m_graph, "/home/user/ELM327-logs", 460.0f);
+    dirEdit->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    m_csvDirEdit = dirRow->add(std::move(dirEdit));
+    m_settingsPage->add(std::move(dirRow));
+
+    // ---- Action buttons ----
+    auto actRow = makeRow();
+    auto saveBtn = std::make_unique<jf::JButton>(m_graph, "Apply & Save All Settings", 200.0f);
+    saveBtn->onClicked.connect([this] { saveSettingsFromUi(); });
+    actRow->add(std::move(saveBtn));
+
+    auto resetBtn = std::make_unique<jf::JButton>(m_graph, "Reset All Defaults", 150.0f);
+    resetBtn->onClicked.connect([this] {
+        jf::JDialog::confirm(
+            "Reset All Settings to Defaults?",
+            "This restores default metric units, theme, 100% scale, default 8 gauge slots, and connection preferences.",
+            [this] {
+                m_config.resetDefaults();
+                m_config.saveToFile(m_configPath);
+                applyThemeAndScale();
+                loadConfigIntoSettingsUi();
+                applyAllConfigToUi();
+                m_win.showStatus("All settings restored to defaults.", 3000);
+            });
+    });
+    actRow->add(std::move(resetBtn));
+    m_settingsPage->add(std::move(actRow));
+}
+
+void MainWindow::loadConfigIntoSettingsUi() {
+    if (m_tempUnitCombo)  m_tempUnitCombo->setCurrentIndex(static_cast<int>(m_config.tempUnit));
+    if (m_speedUnitCombo) m_speedUnitCombo->setCurrentIndex(static_cast<int>(m_config.speedUnit));
+    if (m_pressUnitCombo) m_pressUnitCombo->setCurrentIndex(static_cast<int>(m_config.pressureUnit));
+    if (m_railUnitCombo)  m_railUnitCombo->setCurrentIndex(static_cast<int>(m_config.railPressureUnit));
+    if (m_themeCombo)     m_themeCombo->setCurrentIndex(static_cast<int>(m_config.theme));
+
+    if (m_scaleCombo) {
+        static const int kScales[5] = {85, 100, 115, 125, 140};
+        int best = 1;
+        for (int i = 0; i < 5; ++i) if (kScales[i] == m_config.uiScalePercent) best = i;
+        m_scaleCombo->setCurrentIndex(best);
+    }
+
+    for (size_t i = 0; i < 8; ++i) {
+        if (m_gaugeSlotCombos[i]) {
+            m_gaugeSlotCombos[i]->setCurrentIndex(pidCatalogIndex(m_config.gaugePids[i]));
+        }
+    }
+
+    if (m_autoConnectChk)    m_autoConnectChk->setChecked(m_config.autoConnectOnStartup);
+    if (m_autoCsvConnectChk) m_autoCsvConnectChk->setChecked(m_config.autoRecordCsvOnConnect);
+    if (m_autoCsvAlertChk)   m_autoCsvAlertChk->setChecked(m_config.autoRecordCsvOnAlert);
+    if (m_alertBeepChk)      m_alertBeepChk->setChecked(m_config.audibleAlertBeep);
+    if (m_checkUpdatesChk)   m_checkUpdatesChk->setChecked(m_config.checkUpdatesOnStartup);
+    if (m_betaUpdatesChk)    m_betaUpdatesChk->setChecked(m_config.includeBetaUpdates);
+    if (m_rfcommChCombo)     m_rfcommChCombo->setCurrentIndex(std::clamp(m_config.rfcommChannel - 1, 0, 3));
+    if (m_serialBaudCombo) {
+        int bIdx = 0;
+        if (m_config.serialBaud == 115200) bIdx = 1;
+        else if (m_config.serialBaud == 9600) bIdx = 2;
+        else if (m_config.serialBaud == 57600) bIdx = 3;
+        m_serialBaudCombo->setCurrentIndex(bIdx);
+    }
+    if (m_csvDirEdit) m_csvDirEdit->setText(m_config.csvLogDirectory);
+}
+
+void MainWindow::saveSettingsFromUi() {
+    m_config.tempUnit         = static_cast<TempUnit>(std::clamp(m_tempUnitCombo->currentIndex(), 0, 1));
+    m_config.speedUnit        = static_cast<SpeedUnit>(std::clamp(m_speedUnitCombo->currentIndex(), 0, 1));
+    m_config.pressureUnit     = static_cast<PressureUnit>(std::clamp(m_pressUnitCombo->currentIndex(), 0, 2));
+    m_config.railPressureUnit = static_cast<RailPressureUnit>(std::clamp(m_railUnitCombo->currentIndex(), 0, 3));
+    m_config.theme            = static_cast<ThemePreset>(std::clamp(m_themeCombo->currentIndex(), 0, 2));
+
+    static const int kScales[5] = {85, 100, 115, 125, 140};
+    m_config.uiScalePercent = kScales[std::clamp(m_scaleCombo->currentIndex(), 0, 4)];
+
+    const auto& cat = ObdDecoder::pidCatalog();
+    for (size_t i = 0; i < 8; ++i) {
+        int idx = m_gaugeSlotCombos[i]->currentIndex();
+        if (idx >= 0 && idx < static_cast<int>(cat.size())) {
+            if (m_config.gaugePids[i] != cat[static_cast<size_t>(idx)].pid) {
+                m_config.gaugePids[i] = cat[static_cast<size_t>(idx)].pid;
+                if (m_gauges[i]) m_gauges[i]->clearValue();
+            }
+        }
+    }
+
+    m_config.autoConnectOnStartup   = m_autoConnectChk->isChecked();
+    m_config.autoRecordCsvOnConnect = m_autoCsvConnectChk->isChecked();
+    m_config.autoRecordCsvOnAlert   = m_autoCsvAlertChk->isChecked();
+    m_config.audibleAlertBeep       = m_alertBeepChk->isChecked();
+    m_config.checkUpdatesOnStartup  = m_checkUpdatesChk->isChecked();
+    m_config.includeBetaUpdates     = m_betaUpdatesChk->isChecked();
+    m_config.rfcommChannel          = std::clamp(m_rfcommChCombo->currentIndex() + 1, 1, 4);
+
+    static const int kBauds[4] = {38400, 115200, 9600, 57600};
+    m_config.serialBaud = kBauds[std::clamp(m_serialBaudCombo->currentIndex(), 0, 3)];
+
+    if (!m_csvDirEdit->text().empty()) {
+        m_config.csvLogDirectory = m_csvDirEdit->text();
+    }
+
+    m_config.saveToFile(m_configPath);
+    applyThemeAndScale();
+    applyAllConfigToUi();
+    refreshBanner();
+    m_win.showStatus("Settings saved -> " + m_configPath, 3500);
+}
+
 void MainWindow::wireSessionCallbacks() {
     m_session.onStateChanged = [this](ElmSession::State s, std::string msg) {
         m_statusSummary = msg;
@@ -719,6 +1105,12 @@ void MainWindow::wireSessionCallbacks() {
             case ElmSession::State::Connected:
                 m_lastError.clear();
                 m_connectBtn->setLabel("Disconnect");
+                if (m_config.autoRecordCsvOnConnect && !m_session.isCsvLogging() && m_lastInfo.ecuResponding) {
+                    if (m_session.startCsvLogging(m_config.csvLogDirectory)) {
+                        m_csvBtn->setLabel("Stop CSV");
+                        appendConsole("[csv] Auto-recording -> " + m_session.csvFilePath());
+                    }
+                }
                 break;
             case ElmSession::State::Connecting:
                 m_lastError.clear();
@@ -732,6 +1124,7 @@ void MainWindow::wireSessionCallbacks() {
                 m_hasRpm = false;
                 m_lastRpm = 0.0;
                 m_lastInfo = VehicleInfo{};
+                m_lastSamples.clear();
                 m_monitors.resetRuntime();
                 refreshMonitorsTable();
                 break;
@@ -752,11 +1145,21 @@ void MainWindow::wireSessionCallbacks() {
     m_session.onVehicleInfo = [this](VehicleInfo info) {
         updateVehicleDisplay(info);
         if (info.hasBatteryVolts) {
-            if (m_voltGauge) m_voltGauge->setValue(info.batteryVolts);
+            for (size_t i = 0; i < 8; ++i) {
+                if (m_config.gaugePids[i] == 0x42 && m_gauges[i]) {
+                    m_gauges[i]->setValue(m_config.toDisplayValue(0x42, info.batteryVolts));
+                }
+            }
             std::vector<AlertEvent> ev;
             m_monitors.evaluateBatteryVoltage(info.batteryVolts, ev);
             appendAlertEvents(ev);
             refreshMonitorsTable();
+        }
+        if (info.ecuResponding && m_config.autoRecordCsvOnConnect && !m_session.isCsvLogging()) {
+            if (m_session.startCsvLogging(m_config.csvLogDirectory)) {
+                m_csvBtn->setLabel("Stop CSV");
+                appendConsole("[csv] Auto-recording -> " + m_session.csvFilePath());
+            }
         }
         refreshBanner();
     };
@@ -824,6 +1227,12 @@ void MainWindow::refreshDevices(bool runActiveBtScan) {
                 m_win.showStatus("Found " + std::to_string(btDevices.size()) + " Bluetooth device(s), " +
                                  std::to_string(serialNodes.size()) + " serial port(s).", 3500);
             }
+            if (!m_startupAutoConnectDone) {
+                m_startupAutoConnectDone = true;
+                if (m_config.autoConnectOnStartup && !m_targets.empty() && !m_session.isConnected()) {
+                    toggleConnection();
+                }
+            }
         });
     });
 }
@@ -833,7 +1242,6 @@ void MainWindow::populateTargetCombo(const std::vector<BluetoothDeviceInfo>& btD
     m_targets.clear();
     std::vector<std::string> labels;
 
-    // 1. Bluetooth devices (OBD-looking and paired are already sorted first)
     for (const auto& d : btDevices) {
         std::string tag = d.paired ? "Paired" : "Nearby";
         if (d.kind == BtTransportKind::Ble) {
@@ -863,14 +1271,12 @@ void MainWindow::populateTargetCombo(const std::vector<BluetoothDeviceInfo>& btD
         }
     }
 
-    // 2. Serial / RFCOMM device nodes (/dev/rfcomm*, /dev/ttyUSB*, /dev/ttyACM*)
     for (const auto& node : serialNodes) {
         ConnectionTarget t{TargetKind::SerialPort, "[Serial] " + node, node, {}};
         labels.push_back(t.label);
         m_targets.push_back(std::move(t));
     }
 
-    // 3. Built-in Simulator (always available)
     {
         ConnectionTarget sim{TargetKind::Simulator, "[Simulator] Built-in ELM327 v1.5 ECU", "sim", {}};
         labels.push_back(sim.label);
@@ -878,7 +1284,19 @@ void MainWindow::populateTargetCombo(const std::vector<BluetoothDeviceInfo>& btD
     }
 
     m_targetCombo->setItems(labels);
-    m_targetCombo->setCurrentIndex(0);
+
+    // Restore last used adapter if present in list
+    int selectIdx = 0;
+    if (!m_config.lastTargetAddress.empty()) {
+        for (size_t i = 0; i < m_targets.size(); ++i) {
+            if (m_targets[i].addressOrPath == m_config.lastTargetAddress &&
+                static_cast<int>(m_targets[i].kind) == m_config.lastTargetKind) {
+                selectIdx = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    m_targetCombo->setCurrentIndex(selectIdx);
 }
 
 void MainWindow::toggleConnection() {
@@ -892,22 +1310,29 @@ void MainWindow::toggleConnection() {
     if (idx < 0 || idx >= static_cast<int>(m_targets.size())) return;
 
     const auto& target = m_targets[static_cast<size_t>(idx)];
+    m_config.lastTargetKind    = static_cast<int>(target.kind);
+    m_config.lastTargetAddress = target.addressOrPath;
+    m_config.saveToFile(m_configPath);
+
     std::unique_ptr<IElmTransport> transport;
     switch (target.kind) {
         case TargetKind::Simulator:
             transport = std::make_unique<SimulatorTransport>();
             break;
         case TargetKind::BluetoothClassic:
-            transport = std::make_unique<RfcommTransport>(target.addressOrPath, 1);
+            transport = std::make_unique<RfcommTransport>(target.addressOrPath,
+                                                          static_cast<uint8_t>(m_config.rfcommChannel));
             break;
         case TargetKind::BluetoothBle:
             transport = std::make_unique<BleTransport>(target.addressOrPath, target.bluezPath);
             break;
         case TargetKind::SerialPort:
-            transport = std::make_unique<SerialTransport>(target.addressOrPath);
+            transport = std::make_unique<SerialTransport>(target.addressOrPath,
+                                                          toSerialBaud(m_config.serialBaud));
             break;
     }
 
+    m_session.setPriorityPids(m_config.priorityPids());
     m_chartWidget->chart().clearData();
     m_session.connect(std::move(transport));
 }
@@ -925,61 +1350,59 @@ void MainWindow::toggleCsvLogging() {
             m_win.showStatus("Connect to an adapter before starting CSV recording.", 3000);
             return;
         }
-        if (m_session.startCsvLogging(defaultLogDir())) {
+        if (m_session.startCsvLogging(m_config.csvLogDirectory)) {
             m_csvBtn->setLabel("Stop CSV");
             m_win.showStatus("Recording CSV to " + m_session.csvFilePath(), 4000);
             appendConsole("[csv] Recording -> " + m_session.csvFilePath());
         } else {
-            m_win.showStatus("Failed to open CSV log file.", 3500);
+            m_win.showStatus("Failed to open CSV log file in " + m_config.csvLogDirectory, 3500);
         }
     }
 }
 
 void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, double pollHz) {
-    m_lastPollHz = pollHz;
+    m_lastSamples = samples;
+    m_lastPollHz  = pollHz;
 
     std::vector<std::vector<std::string>> rows;
     rows.reserve(samples.size());
 
     for (const auto& s : samples) {
-        const PidDefinition* def = ObdDecoder::findPid(s.pid);
-        int dec = def ? def->decimals : 2;
+        const double dispVal = m_config.toDisplayValue(s.pid, s.value);
+        const double dispMin = m_config.toDisplayValue(s.pid, s.minSeen);
+        const double dispMax = m_config.toDisplayValue(s.pid, s.maxSeen);
+        const int    dec     = m_config.displayDecimals(s.pid);
+        const std::string u  = m_config.displayUnit(s.pid);
 
-        // Update 8 primary dashboard gauges (supports gasoline Throttle 0x11 & diesel Pedal D 0x49)
-        switch (s.pid) {
-            case 0x0C: {
-                const bool wasRunning = m_hasRpm && m_lastRpm > 100.0;
-                const bool nowRunning = s.value > 100.0;
-                m_rpmGauge->setValue(s.value);
-                m_lastRpm = s.value;
-                m_hasRpm = true;
-                if (wasRunning != nowRunning) refreshBanner();
-                break;
-            }
-            case 0x0D: m_speedGauge->setValue(s.value); break;
-            case 0x05: m_coolantGauge->setValue(s.value); break;
-            case 0x04: m_loadGauge->setValue(s.value); break;
-            case 0x11:
-                m_throttleGauge->setLabel("Throttle Pos.");
-                m_throttleGauge->setValue(s.value);
-                break;
-            case 0x49:
-                m_throttleGauge->setLabel("Accel Pedal D");
-                m_throttleGauge->setValue(s.value);
-                break;
-            case 0x0B: m_mapGauge->setValue(s.value); break;
-            case 0x23: if (m_railGauge) m_railGauge->setValue(s.value); break;
-            case 0x42: if (m_voltGauge) m_voltGauge->setValue(s.value); break;
-            default: break;
+        if (s.pid == 0x0C) {
+            const bool wasRunning = m_hasRpm && m_lastRpm > 100.0;
+            const bool nowRunning = s.value > 100.0;
+            m_lastRpm = s.value;
+            m_hasRpm  = true;
+            if (wasRunning != nowRunning) refreshBanner();
         }
 
-        // Feed live scrolling chart
-        if (!m_chartPaused) {
-            if (s.pid == m_primaryPid && m_primarySeries >= 0) {
-                m_chartWidget->chart().addPoint(m_primarySeries, s.timestampSec, s.value);
+        // Feed any configured Dashboard gauge matching this PID
+        for (size_t i = 0; i < 8; ++i) {
+            if (!m_gauges[i]) continue;
+            const uint8_t slotPid = m_config.gaugePids[i];
+            if (slotPid == s.pid) {
+                m_gauges[i]->setValue(dispVal);
+            } else if ((slotPid == 0x49 && s.pid == 0x11) || (slotPid == 0x11 && s.pid == 0x49)) {
+                // Automatic diesel Pedal D <-> gasoline Throttle fallback if the other PID isn't present
+                const PidDefinition* d = ObdDecoder::findPid(s.pid);
+                if (d) m_gauges[i]->setLabel(d->name);
+                m_gauges[i]->setValue(dispVal);
             }
-            if (s.pid == m_secondaryPid && m_secondarySeries >= 0) {
-                m_chartWidget->chart().addPoint(m_secondarySeries, s.timestampSec, s.value);
+        }
+
+        // Feed live scrolling chart in active display units
+        if (!m_chartPaused) {
+            if (s.pid == m_config.chartPrimaryPid && m_primarySeries >= 0) {
+                m_chartWidget->chart().addPoint(m_primarySeries, s.timestampSec, dispVal);
+            }
+            if (s.pid == m_config.chartSecondaryPid && m_secondarySeries >= 0) {
+                m_chartWidget->chart().addPoint(m_secondarySeries, s.timestampSec, dispVal);
             }
         }
 
@@ -988,10 +1411,10 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
         rows.push_back({
             pidHex,
             s.name,
-            fmtNum(s.value, dec),
-            fmtNum(s.minSeen, dec),
-            fmtNum(s.maxSeen, dec),
-            s.unit
+            fmtNum(dispVal, dec),
+            fmtNum(dispMin, dec),
+            fmtNum(dispMax, dec),
+            u
         });
     }
 
@@ -1000,7 +1423,6 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
         m_chartWidget->invalidateChart();
     }
 
-    // Evaluate configurable monitor rules & update alert table / banner
     std::vector<AlertEvent> newEvents;
     const AlertLevel prevHighest = m_monitors.highestActiveLevel();
     m_monitors.evaluate(samples, newEvents);
@@ -1014,12 +1436,12 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
 void MainWindow::updateVehicleDisplay(const VehicleInfo& info) {
     m_lastInfo = info;
     std::vector<std::vector<std::string>> rows = {
-        {"Adapter Firmware (ATI)",   info.adapterId.empty() ? "--" : info.adapterId},
-        {"Active Protocol (ATDP)",   info.protocol.empty() ? "--" : info.protocol},
+        {"Adapter Firmware (ATI)",       info.adapterId.empty() ? "--" : info.adapterId},
+        {"Active Protocol (ATDP)",       info.protocol.empty() ? "--" : info.protocol},
         {"Vehicle Identification (VIN)", info.vin.empty() ? "Not reported by ECU" : info.vin},
-        {"ECU Name (Mode 09 0A)",    info.ecuName.empty() ? "--" : info.ecuName},
-        {"Battery Voltage (ATRV)",   info.hasBatteryVolts ? (fmtNum(info.batteryVolts, 2) + " V") : "--"},
-        {"Supported Mode 01 PIDs",   std::to_string(info.supportedPids.size())}
+        {"ECU Name (Mode 09 0A)",        info.ecuName.empty() ? "--" : info.ecuName},
+        {"Battery Voltage (ATRV)",       info.hasBatteryVolts ? (fmtNum(info.batteryVolts, 2) + " V") : "--"},
+        {"Supported Mode 01 PIDs",       std::to_string(info.supportedPids.size())}
     };
     m_vehicleInfoGrid->setRows(rows);
 }
@@ -1126,7 +1548,6 @@ void MainWindow::updateReadinessDisplay(const ReadinessReport& report) {
 void MainWindow::appendConsole(const std::string& line) {
     if (!m_consoleLog) return;
     m_consoleLog->appendText(line + "\n");
-    // Cap console history to ~32 KB to stay fast during long sessions.
     if (m_consoleLog->text().size() > 32768) {
         m_consoleLog->dropFront(m_consoleLog->text().size() - 24576);
     }
@@ -1190,19 +1611,14 @@ void MainWindow::showQuickStartGuide() {
         "ELM327 OBD-II Quick Start Guide",
         "1. CONNECTING:\n"
         "   - Plug your Bluetooth ELM327 dongle into the car's OBD-II port.\n"
-        "   - Pair it once in Ubuntu Bluetooth settings (default PIN: 1234 or 0000).\n"
-        "   - Turn the car's ignition key to ON (dash lights lit).\n"
-        "   - Select your adapter in the toolbar (or click Scan BT) and click Connect.\n\n"
-        "2. CLEARING FAULT CODES (DTCs):\n"
+        "   - Pair once in Ubuntu Bluetooth settings (PIN: 1234 or 0000).\n"
+        "   - Turn ignition ON, select adapter in toolbar, click Connect.\n\n"
+        "2. CONFIGURING UNITS, GAUGES & WARNINGS:\n"
+        "   - Open 'Settings' to switch Units (C/F, km/h/mph, kPa/bar/psi/MPa), Theme (Dark / Sunlight / Night Red), UI Scale, all 8 Dashboard gauges, and Auto-Connect.\n"
+        "   - Open 'Monitors & Alerts' to customize per-sensor Min/Max scales, Low/High Warn & Danger thresholds, add/remove sensors, or pick a Preset.\n\n"
+        "3. CLEARING FAULT CODES (DTCs):\n"
         "   - Always turn the ENGINE OFF with IGNITION ON (0 RPM).\n"
-        "   - Open 'Fault Codes (DTCs)' and click 'Clear DTCs & Reset MIL (Mode 04)'.\n"
-        "   - If the engine is running, the ECU will refuse with 7F 04 22.\n\n"
-        "3. LIVE DATA & RECORDING:\n"
-        "   - Use 'Live Dashboard' for real-time gauges and sensor Min/Max values.\n"
-        "   - Use 'Telemetry Charts' to graph any two sensors (hover for values, scroll to zoom).\n"
-        "   - Click 'Record CSV' in the toolbar to save drive logs to ~/ELM327-logs/.\n\n"
-        "4. TESTING WITHOUT A CAR:\n"
-        "   - Pick '[Simulator] Built-in ELM327 v1.5 ECU' from the dropdown and click Connect.");
+        "   - Open 'Fault Codes (DTCs)' and click 'Clear DTCs & Reset MIL (Mode 04)'.");
 }
 
 void MainWindow::refreshBanner() {
@@ -1229,11 +1645,10 @@ void MainWindow::refreshBanner() {
         m_banner->setBanner(
             StatusBannerWidget::Severity::Info,
             "Not Connected — Ready to Diagnose",
-            "1. Plug ELM327 into OBD-II port   2. Turn ignition ON (engine OFF to clear codes)   3. Pick adapter above & click Connect (or click Guide).");
+            "1. Plug ELM327 into OBD-II port   2. Turn ignition ON (engine OFF to clear codes)   3. Pick adapter above & click Connect (customize Units/Gauges in Settings).");
         return;
     }
 
-    // Connected to ELM327 adapter
     if (!m_lastInfo.ecuResponding) {
         std::string head = "ELM327 Adapter Ready (" +
             (m_lastInfo.adapterId.empty() ? std::string("ELM327") : m_lastInfo.adapterId) +
@@ -1248,12 +1663,10 @@ void MainWindow::refreshBanner() {
         return;
     }
 
-    // Connected AND ECU responding!
     std::string head = "Connected to Vehicle ECU";
     if (!m_lastInfo.protocol.empty()) head += "  —  " + m_lastInfo.protocol;
     if (!m_lastInfo.vin.empty())      head += "  |  VIN: " + m_lastInfo.vin;
 
-    // Prioritize live/latched Monitor Danger/Warning alerts right in the top banner!
     std::string alertMsg;
     const AlertLevel activeLvl  = m_monitors.highestActiveLevel(&alertMsg);
     std::string latchedMsg;
@@ -1296,19 +1709,13 @@ void MainWindow::refreshBanner() {
 }
 
 void MainWindow::applyMonitorRulesToGauges() {
-    auto apply = [this](GaugeWidget* g, uint8_t pid) {
-        if (!g) return;
-        if (const MonitorRule* r = m_monitors.findRule(pid)) g->applyRule(*r);
-    };
-    apply(m_rpmGauge,     0x0C);
-    apply(m_speedGauge,   0x0D);
-    apply(m_coolantGauge, 0x05);
-    apply(m_loadGauge,    0x04);
-    if (const MonitorRule* r = m_monitors.findRule(0x49))      m_throttleGauge->applyRule(*r);
-    else if (const MonitorRule* r2 = m_monitors.findRule(0x11)) m_throttleGauge->applyRule(*r2);
-    apply(m_mapGauge,     0x0B);
-    apply(m_railGauge,    0x23);
-    apply(m_voltGauge,    0x42);
+    for (size_t i = 0; i < 8; ++i) {
+        if (!m_gauges[i]) continue;
+        const uint8_t pid = m_config.gaugePids[i];
+        const PidDefinition* def = ObdDecoder::findPid(pid);
+        if (!def) continue;
+        m_gauges[i]->configureForPid(*def, m_monitors.findRule(pid), m_config);
+    }
 }
 
 void MainWindow::refreshMonitorsTable() {
@@ -1322,7 +1729,12 @@ void MainWindow::refreshMonitorsTable() {
 
     for (const auto& r : m_monitors.rules()) {
         const MonitorRuntimeState* rt = m_monitors.runtimeState(r.pid);
-        std::string liveStr = (rt && rt->hasValue) ? (fmtNum(rt->lastValue, r.decimals) + " " + r.unit) : "--";
+        const int dec = m_config.displayDecimals(r.pid);
+        const std::string u = m_config.displayUnit(r.pid);
+
+        auto cvt = [&](double si) { return fmtNum(m_config.toDisplayValue(r.pid, si), dec); };
+
+        std::string liveStr = (rt && rt->hasValue) ? (cvt(rt->lastValue) + " " + u) : "--";
 
         std::string statusStr = "Off";
         AlertLevel effective = AlertLevel::Ok;
@@ -1339,11 +1751,11 @@ void MainWindow::refreshMonitorsTable() {
             }
         }
 
-        std::string rangeStr = fmtNum(r.minRange, r.decimals) + " .. " + fmtNum(r.maxRange, r.decimals);
-        std::string lowStr   = r.hasLow  ? (fmtNum(r.lowWarn, r.decimals)  + " / " + fmtNum(r.lowDanger, r.decimals))  : "--";
-        std::string highStr  = r.hasHigh ? (fmtNum(r.highWarn, r.decimals) + " / " + fmtNum(r.highDanger, r.decimals)) : "--";
+        std::string rangeStr = cvt(r.minRange) + " .. " + cvt(r.maxRange) + " " + u;
+        std::string lowStr   = r.hasLow  ? (cvt(r.lowWarn)  + " / " + cvt(r.lowDanger))  : "--";
+        std::string highStr  = r.hasHigh ? (cvt(r.highWarn) + " / " + cvt(r.highDanger)) : "--";
         std::string peakStr  = (rt && rt->latchedLevel != AlertLevel::Ok)
-            ? (fmtNum(rt->latchedValue, r.decimals) + " " + r.unit)
+            ? (cvt(rt->latchedValue) + " " + u)
             : "--";
 
         rows.push_back({r.name, r.enabled ? "ON" : "Off", liveStr, statusStr, rangeStr, lowStr, highStr, peakStr});
@@ -1370,17 +1782,18 @@ void MainWindow::loadRuleIntoEditor(int ruleIdx) {
     if (ruleIdx < 0 || ruleIdx >= static_cast<int>(rules.size())) return;
     m_selectedRuleIdx = ruleIdx;
     const auto& r = rules[static_cast<size_t>(ruleIdx)];
+    const std::string u = m_config.displayUnit(r.pid);
 
-    if (m_ruleEditTitle)      m_ruleEditTitle->setText("Editing: " + r.name + " (" + r.unit + ")");
+    if (m_ruleEditTitle)      m_ruleEditTitle->setText("Editing: " + r.name + " (" + u + ")");
     if (m_ruleEnabledChk)     m_ruleEnabledChk->setChecked(r.enabled);
     if (m_ruleHasLowChk)      m_ruleHasLowChk->setChecked(r.hasLow);
     if (m_ruleHasHighChk)     m_ruleHasHighChk->setChecked(r.hasHigh);
-    if (m_ruleMinSpin)        m_ruleMinSpin->setValue(r.minRange);
-    if (m_ruleMaxSpin)        m_ruleMaxSpin->setValue(r.maxRange);
-    if (m_ruleLowWarnSpin)    m_ruleLowWarnSpin->setValue(r.lowWarn);
-    if (m_ruleLowDangerSpin)  m_ruleLowDangerSpin->setValue(r.lowDanger);
-    if (m_ruleHighWarnSpin)   m_ruleHighWarnSpin->setValue(r.highWarn);
-    if (m_ruleHighDangerSpin) m_ruleHighDangerSpin->setValue(r.highDanger);
+    if (m_ruleMinSpin)        m_ruleMinSpin->setValue(m_config.toDisplayValue(r.pid, r.minRange));
+    if (m_ruleMaxSpin)        m_ruleMaxSpin->setValue(m_config.toDisplayValue(r.pid, r.maxRange));
+    if (m_ruleLowWarnSpin)    m_ruleLowWarnSpin->setValue(m_config.toDisplayValue(r.pid, r.lowWarn));
+    if (m_ruleLowDangerSpin)  m_ruleLowDangerSpin->setValue(m_config.toDisplayValue(r.pid, r.lowDanger));
+    if (m_ruleHighWarnSpin)   m_ruleHighWarnSpin->setValue(m_config.toDisplayValue(r.pid, r.highWarn));
+    if (m_ruleHighDangerSpin) m_ruleHighDangerSpin->setValue(m_config.toDisplayValue(r.pid, r.highDanger));
 }
 
 void MainWindow::saveEditorIntoRule() {
@@ -1391,12 +1804,12 @@ void MainWindow::saveEditorIntoRule() {
     r.enabled    = m_ruleEnabledChk->isChecked();
     r.hasLow     = m_ruleHasLowChk->isChecked();
     r.hasHigh    = m_ruleHasHighChk->isChecked();
-    r.minRange   = m_ruleMinSpin->value();
-    r.maxRange   = std::max(r.minRange + 1.0, m_ruleMaxSpin->value());
-    r.lowWarn    = m_ruleLowWarnSpin->value();
-    r.lowDanger  = m_ruleLowDangerSpin->value();
-    r.highWarn   = m_ruleHighWarnSpin->value();
-    r.highDanger = m_ruleHighDangerSpin->value();
+    r.minRange   = m_config.fromDisplayValue(r.pid, m_ruleMinSpin->value());
+    r.maxRange   = std::max(r.minRange + 0.1, m_config.fromDisplayValue(r.pid, m_ruleMaxSpin->value()));
+    r.lowWarn    = m_config.fromDisplayValue(r.pid, m_ruleLowWarnSpin->value());
+    r.lowDanger  = m_config.fromDisplayValue(r.pid, m_ruleLowDangerSpin->value());
+    r.highWarn   = m_config.fromDisplayValue(r.pid, m_ruleHighWarnSpin->value());
+    r.highDanger = m_config.fromDisplayValue(r.pid, m_ruleHighDangerSpin->value());
 
     m_monitors.saveToFile(m_monitorsPath);
     applyMonitorRulesToGauges();
@@ -1406,7 +1819,21 @@ void MainWindow::saveEditorIntoRule() {
 }
 
 void MainWindow::appendAlertEvents(const std::vector<AlertEvent>& events) {
-    if (!m_alertLog || events.empty()) return;
+    if (events.empty()) return;
+
+    if (m_config.audibleAlertBeep) {
+        std::fputc('\a', stderr);
+        std::fflush(stderr);
+    }
+
+    if (m_config.autoRecordCsvOnAlert && m_session.isConnected() && !m_session.isCsvLogging()) {
+        if (m_session.startCsvLogging(m_config.csvLogDirectory)) {
+            m_csvBtn->setLabel("Stop CSV");
+            appendConsole("[csv] Auto-recording triggered by monitor alert -> " + m_session.csvFilePath());
+        }
+    }
+
+    if (!m_alertLog) return;
     for (const auto& ev : events) {
         std::string tag = (ev.level == AlertLevel::Danger) ? "[DANGER] " : "[WARN]   ";
         m_alertLog->appendText("[" + ev.timestamp + "] " + tag + ev.message + "\n");

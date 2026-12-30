@@ -187,6 +187,39 @@ MonitorRule* MonitorConfig::findRule(uint8_t pid) {
     return nullptr;
 }
 
+int MonitorConfig::addRuleForPid(uint8_t pid) {
+    for (size_t i = 0; i < m_rules.size(); ++i) {
+        if (m_rules[i].pid == pid) return static_cast<int>(i);
+    }
+    const PidDefinition* def = ObdDecoder::findPid(pid);
+    if (!def) return -1;
+
+    MonitorRule r;
+    r.pid        = def->pid;
+    r.name       = def->name;
+    r.unit       = def->unit;
+    r.decimals   = def->decimals;
+    r.enabled    = true;
+    r.minRange   = def->minVal;
+    r.maxRange   = def->maxVal;
+    r.hasLow     = false;
+    r.lowWarn    = def->minVal;
+    r.lowDanger  = def->minVal;
+    r.hasHigh    = def->hasZones;
+    r.highWarn   = def->hasZones ? def->warnVal : (def->minVal + (def->maxVal - def->minVal) * 0.85);
+    r.highDanger = def->hasZones ? def->dangerVal : (def->minVal + (def->maxVal - def->minVal) * 0.95);
+    m_rules.push_back(std::move(r));
+    return static_cast<int>(m_rules.size()) - 1;
+}
+
+bool MonitorConfig::removeRule(size_t index) {
+    if (index >= m_rules.size()) return false;
+    uint8_t pid = m_rules[index].pid;
+    m_rules.erase(m_rules.begin() + static_cast<ptrdiff_t>(index));
+    m_runtime.erase(pid);
+    return true;
+}
+
 AlertLevel MonitorConfig::evaluateOne(const MonitorRule& rule, double val, std::string& reasonOut) const {
     reasonOut.clear();
     if (!rule.enabled) return AlertLevel::Ok;

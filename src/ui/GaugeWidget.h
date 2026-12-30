@@ -1,6 +1,8 @@
 #pragma once
 
+#include "../obd/AppConfig.h"
 #include "../obd/MonitorConfig.h"
+#include "../obd/ObdTypes.h"
 #include <j/core/CanvasWidget.h>
 #include <j/core/JStyle.h>
 
@@ -44,17 +46,32 @@ public:
         setVSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     }
 
-    void applyRule(const MonitorRule& r) {
-        m_min        = r.minRange;
-        m_max        = (r.maxRange > r.minRange) ? r.maxRange : (r.minRange + 1.0);
-        m_decimals   = r.decimals;
-        m_unit       = r.unit;
-        m_hasLow     = r.enabled && r.hasLow;
-        m_lowWarn    = r.lowWarn;
-        m_lowDanger  = r.lowDanger;
-        m_hasHigh    = r.enabled && r.hasHigh;
-        m_highWarn   = r.highWarn;
-        m_highDanger = r.highDanger;
+    void configureForPid(const PidDefinition& def,
+                         const MonitorRule* rule,
+                         const AppConfig& cfg) {
+        m_label    = def.name;
+        m_unit     = cfg.displayUnit(def.pid);
+        m_decimals = cfg.displayDecimals(def.pid);
+
+        const double siMin = rule ? rule->minRange : def.minVal;
+        const double siMax = rule ? rule->maxRange : def.maxVal;
+        m_min = cfg.toDisplayValue(def.pid, siMin);
+        m_max = cfg.toDisplayValue(def.pid, siMax);
+        if (m_max <= m_min) m_max = m_min + 1.0;
+
+        if (rule) {
+            m_hasLow     = rule->enabled && rule->hasLow;
+            m_lowWarn    = cfg.toDisplayValue(def.pid, rule->lowWarn);
+            m_lowDanger  = cfg.toDisplayValue(def.pid, rule->lowDanger);
+            m_hasHigh    = rule->enabled && rule->hasHigh;
+            m_highWarn   = cfg.toDisplayValue(def.pid, rule->highWarn);
+            m_highDanger = cfg.toDisplayValue(def.pid, rule->highDanger);
+        } else {
+            m_hasLow     = false;
+            m_hasHigh    = def.hasZones;
+            m_highWarn   = cfg.toDisplayValue(def.pid, def.warnVal);
+            m_highDanger = cfg.toDisplayValue(def.pid, def.dangerVal);
+        }
         invalidate();
     }
 

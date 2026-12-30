@@ -19,6 +19,7 @@ add_library(elm_core STATIC
     src/transport/SimulatorTransport.cpp
     src/obd/DtcDatabase.cpp
     src/obd/ObdDecoder.cpp
+    src/obd/AppConfig.cpp
     src/obd/MonitorConfig.cpp
     src/obd/CsvLogger.cpp
     src/obd/ElmSession.cpp

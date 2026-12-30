@@ -71,6 +71,10 @@ public:
     const MonitorRule* findRule(uint8_t pid) const;
     MonitorRule*       findRule(uint8_t pid);
 
+    // Add a new monitor rule for any PID from ObdDecoder::pidCatalog() (returns index, or existing index).
+    int  addRuleForPid(uint8_t pid);
+    bool removeRule(size_t index);
+
     // Evaluates a batch of live samples, updates runtime/latched states, and appends any
     // newly triggered Warning/Danger transitions into `newEvents`.
     void evaluate(const std::vector<LiveSample>& samples,
