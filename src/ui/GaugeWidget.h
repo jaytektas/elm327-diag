@@ -57,6 +57,13 @@ public:
         }
     }
 
+    void setLabel(std::string label) {
+        if (m_label != label) {
+            m_label = std::move(label);
+            invalidate();
+        }
+    }
+
     void draw(jf::JCanvas& c, float w, float h) override {
         const auto& st = jf::JStyle::current();
         c.rect(0.f, 0.f, w, h, st.Surface1, st.cornerRadius, st.borderWidth, st.Border);

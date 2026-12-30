@@ -75,6 +75,8 @@ struct VehicleInfo {
     std::string ecuName;        // 09 0A
     double      batteryVolts{0.0};
     bool        hasBatteryVolts{false};
+    bool        ecuResponding{false};
+    std::string ecuStatusDetail;
     std::vector<uint8_t> supportedPids;
 };
 

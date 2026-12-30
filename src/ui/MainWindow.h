@@ -2,6 +2,7 @@
 
 #include "ChartWidget.h"
 #include "GaugeWidget.h"
+#include "StatusBannerWidget.h"
 #include "../obd/ElmSession.h"
 #include "../transport/BluetoothDiscovery.h"
 
@@ -61,6 +62,9 @@ private:
                              const std::vector<std::string>& serialNodes);
     void toggleConnection();
     void toggleCsvLogging();
+    void handleClearDtcsClicked();
+    void showQuickStartGuide();
+    void refreshBanner();
     void configureChartSeries();
     void updateLiveDisplay(const std::vector<LiveSample>& samples, double pollHz);
     void updateVehicleDisplay(const VehicleInfo& info);
@@ -85,8 +89,10 @@ private:
     std::unique_ptr<jf::JButton>   m_connectBtn;
     std::unique_ptr<jf::JButton>   m_csvBtn;
 
-    // Main central tab widget
-    std::unique_ptr<jf::JTabWidget> m_tabs;
+    // Root container holding persistent guidance banner + main tabs
+    std::unique_ptr<jf::JContainer> m_rootContainer;
+    StatusBannerWidget*             m_banner{nullptr};
+    jf::JTabWidget*                 m_tabs{nullptr};
 
     // Tab 1: Live Dashboard
     std::unique_ptr<jf::JContainer> m_dashPage;
@@ -115,8 +121,10 @@ private:
     std::unique_ptr<jf::JContainer> m_dtcPage;
     jf::JLabel*    m_dtcSummaryLabel{nullptr};
     jf::JDataGrid* m_dtcGrid{nullptr};
+    jf::JLabel*    m_dtcDetailLabel{nullptr};
     jf::JLabel*    m_ffHeaderLabel{nullptr};
     jf::JDataGrid* m_ffGrid{nullptr};
+    std::vector<DtcCode> m_lastDtcs;
 
     // Tab 4: Emissions Readiness & ECU Info
     std::unique_ptr<jf::JContainer> m_readinessPage;
@@ -129,9 +137,15 @@ private:
     jf::JTextArea* m_consoleLog{nullptr};
     jf::JLineEdit* m_consoleInput{nullptr};
 
-    // Live status bar metrics
+    // Live status bar & guidance state
     VehicleInfo m_lastInfo;
     double      m_lastPollHz{0.0};
+    double      m_lastRpm{0.0};
+    bool        m_hasRpm{false};
+    bool        m_justClearedDtcs{false};
+    bool        m_milOn{false};
+    int         m_lastDtcCount{0};
+    std::string m_lastError;
     std::string m_statusSummary{"Disconnected"};
 };
 

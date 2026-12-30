@@ -30,6 +30,25 @@ struct SockAddrRc {
     uint8_t     rc_channel;
 };
 
+std::string explainBtErrno(int errNum, const std::string& mac) {
+    switch (errNum) {
+        case EHOSTDOWN:
+        case EHOSTUNREACH:
+            return "ELM327 (" + mac + ") is out of range or powered off — check that the dongle is plugged into the OBD-II port and move closer.";
+        case ECONNREFUSED:
+            return "Bluetooth connection refused by " + mac + " — make sure no other app is connected and the adapter is paired (PIN 1234 or 0000).";
+        case ETIMEDOUT:
+            return "Timed out reaching " + mac + " — adapter may be out of Bluetooth range or asleep.";
+        case EACCES:
+        case EPERM:
+            return "Bluetooth permission or pairing required for " + mac + " — pair & trust the adapter first (PIN 1234 or 0000).";
+        case ENETDOWN:
+            return "Local Bluetooth adapter is powered off — enable Bluetooth in system settings.";
+        default:
+            return "Bluetooth RFCOMM error (" + std::string(std::strerror(errNum)) + ") connecting to " + mac;
+    }
+}
+
 bool parseMacAddress(const std::string& mac, BdAddr& out) {
     unsigned int b[6] = {};
     if (std::sscanf(mac.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x",
@@ -72,8 +91,7 @@ bool RfcommTransport::tryConnectChannel(uint8_t ch, int timeoutMs) {
 
     int rc = ::connect(fd, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa));
     if (rc < 0 && errno != EINPROGRESS) {
-        m_lastError = std::string("RFCOMM connect ch ") + std::to_string(ch) +
-                      " failed: " + std::strerror(errno);
+        m_lastError = explainBtErrno(errno, m_mac);
         ::close(fd);
         return false;
     }
@@ -85,8 +103,8 @@ bool RfcommTransport::tryConnectChannel(uint8_t ch, int timeoutMs) {
         int pr = ::poll(&pfd, 1, timeoutMs);
         if (pr <= 0) {
             m_lastError = (pr == 0)
-                ? ("Timeout connecting RFCOMM to " + m_mac + " ch " + std::to_string(ch))
-                : (std::string("RFCOMM poll error: ") + std::strerror(errno));
+                ? explainBtErrno(ETIMEDOUT, m_mac)
+                : explainBtErrno(errno, m_mac);
             ::close(fd);
             return false;
         }
@@ -94,8 +112,7 @@ bool RfcommTransport::tryConnectChannel(uint8_t ch, int timeoutMs) {
         socklen_t len = sizeof(soErr);
         ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &len);
         if (soErr != 0) {
-            m_lastError = std::string("RFCOMM connect ch ") + std::to_string(ch) +
-                          " refused: " + std::strerror(soErr);
+            m_lastError = explainBtErrno(soErr, m_mac);
             ::close(fd);
             return false;
         }

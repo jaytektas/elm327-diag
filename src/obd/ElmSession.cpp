@@ -165,12 +165,22 @@ bool ElmSession::initializeElm(IElmTransport& t, VehicleInfo& info) {
 
 void ElmSession::querySupportedPids(IElmTransport& t, VehicleInfo& info) {
     info.supportedPids.clear();
+    info.ecuResponding = false;
+    info.ecuStatusDetail.clear();
+
     const uint8_t bases[6] = {0x00, 0x20, 0x40, 0x60, 0x80, 0xA0};
     for (uint8_t base : bases) {
         std::string reply;
-        if (!t.exchange(formatPidCmd(0x01, base), reply, 5000)) break;
+        if (!t.exchange(formatPidCmd(0x01, base), reply, 6000)) {
+            if (base == 0x00) info.ecuStatusDetail = t.lastError();
+            break;
+        }
         auto data = ObdDecoder::parseResponseBytes(reply, 0x41, base);
-        if (data.size() < 4) break;
+        if (data.size() < 4) {
+            if (base == 0x00) info.ecuStatusDetail = ObdDecoder::cleanAtReply(reply);
+            break;
+        }
+        info.ecuResponding = true;
         auto list = ObdDecoder::decodeSupportedPids(base, data);
         bool hasNextBlock = false;
         for (uint8_t p : list) {
@@ -183,14 +193,14 @@ void ElmSession::querySupportedPids(IElmTransport& t, VehicleInfo& info) {
     // Build active poll list by intersecting ECU supported PIDs with our known PID catalog.
     std::vector<uint8_t> active;
     for (const auto& def : ObdDecoder::pidCatalog()) {
-        if (info.supportedPids.empty() ||
+        if (info.ecuResponding &&
             std::find(info.supportedPids.begin(), info.supportedPids.end(), def.pid) != info.supportedPids.end()) {
             active.push_back(def.pid);
         }
     }
-    if (active.empty()) {
-        // Fallback core PIDs if vehicle did not answer 0100 cleanly.
-        active = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x0B, 0x0F, 0x10};
+    if (info.ecuResponding && active.empty()) {
+        // Fallback core PIDs if ECU answered 0100 with an unexpected bitmask.
+        active = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x49, 0x0B, 0x23, 0x0F, 0x10};
     }
 
     {
@@ -363,32 +373,45 @@ void ElmSession::runTask(IElmTransport& t, const QueuedTask& task, VehicleInfo& 
 }
 
 void ElmSession::workerLoop(std::unique_ptr<IElmTransport> transport) {
+    postState(State::Connecting, "Step 1/4: Opening " + transport->description() + "...");
     if (!transport->open()) {
         postState(State::Error, transport->lastError());
         return;
     }
 
+    postState(State::Connecting, "Step 2/4: Initializing ELM327 adapter (ATZ / ATE0 / ATSP0)...");
     VehicleInfo info;
     if (!initializeElm(*transport, info)) {
         std::string err = transport->lastError();
-        if (err.empty()) err = "ELM327 did not respond to ATZ/ATI";
+        if (err.empty()) err = "ELM327 adapter did not respond to ATZ/ATI — verify adapter power and pairing.";
         transport->close();
         postState(State::Error, err);
         return;
     }
 
+    postState(State::Connecting, "Step 3/4: Detecting vehicle OBD-II ECU protocol (0100)...");
     querySupportedPids(*transport, info);
-    queryVehicleInfo(*transport, info);
-    postState(State::Connected, "Connected: " + transport->description());
 
-    // Initial diagnostic snapshot on connect.
-    queryReadiness(*transport);
-    queryDtcsAndFreezeFrame(*transport);
+    if (info.ecuResponding) {
+        postState(State::Connecting, "Step 4/4: Reading VIN, emissions readiness & fault codes...");
+        queryVehicleInfo(*transport, info);
+        postState(State::Connected, "Connected: " + transport->description());
+        queryReadiness(*transport);
+        queryDtcsAndFreezeFrame(*transport);
+    } else {
+        // Adapter answered (e.g. ELM327 v1.5, 12.7V) but vehicle ECU is asleep (ignition OFF).
+        if (onVehicleInfo) {
+            auto cb = onVehicleInfo;
+            jf::JMainThreadDispatcher::instance().post([cb, info] { cb(info); });
+        }
+        postState(State::Connected, "Adapter ready (" + info.adapterId + ") — waiting for vehicle ignition ON...");
+    }
 
     std::unordered_map<uint8_t, LiveSample> sampleMap;
     const auto startTime = std::chrono::steady_clock::now();
     auto lastVoltPoll = startTime;
     auto lastBatchEmit = startTime;
+    auto lastWakeProbe = startTime;
     int  pidRepliesInSec = 0;
     auto rateWindowStart = startTime;
     double currentPollHz = 0.0;
@@ -410,6 +433,36 @@ void ElmSession::workerLoop(std::unique_ptr<IElmTransport> transport) {
         }
 
         if (m_stop.load() || !transport->isOpen()) break;
+
+        // If adapter is connected but ECU was asleep (ignition OFF), auto-probe 0100 every 2.5s
+        // so turning the ignition ON wakes up live telemetry & DTCs automatically.
+        if (!info.ecuResponding) {
+            const auto now = std::chrono::steady_clock::now();
+            if (std::chrono::duration<double>(now - lastWakeProbe).count() >= 2.5) {
+                lastWakeProbe = now;
+                std::string rv;
+                double volts = 0.0;
+                if (transport->exchange("ATRV", rv, 1200) && ObdDecoder::parseBatteryVoltage(rv, volts)) {
+                    info.batteryVolts = volts;
+                    info.hasBatteryVolts = true;
+                }
+                querySupportedPids(*transport, info);
+                if (info.ecuResponding) {
+                    queryVehicleInfo(*transport, info);
+                    postState(State::Connected, "Vehicle ECU awake — connected via " + transport->description());
+                    queryReadiness(*transport);
+                    queryDtcsAndFreezeFrame(*transport);
+                } else if (onVehicleInfo) {
+                    auto cb = onVehicleInfo;
+                    jf::JMainThreadDispatcher::instance().post([cb, info] { cb(info); });
+                }
+            } else {
+                std::unique_lock<std::mutex> lk(m_taskMx);
+                m_taskCv.wait_for(lk, std::chrono::milliseconds(150),
+                                  [this] { return m_stop.load() || !m_tasks.empty(); });
+            }
+            continue;
+        }
 
         if (!m_polling.load()) {
             std::unique_lock<std::mutex> lk(m_taskMx);

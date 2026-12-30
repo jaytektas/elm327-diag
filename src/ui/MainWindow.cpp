@@ -6,6 +6,7 @@
 #include "../transport/SerialTransport.h"
 #include "../transport/SimulatorTransport.h"
 
+#include <j/core/Dialog.h>
 #include <j/core/Log.h>
 #include <j/core/MainThreadDispatcher.h>
 #include <j/core/JStyle.h>
@@ -44,7 +45,22 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
 {
     buildToolbar();
 
-    m_tabs = std::make_unique<jf::JTabWidget>(m_graph, 1200.0f, 700.0f);
+    const float pad = jf::JStyle::current().fieldPadding;
+    m_rootContainer = std::make_unique<jf::JContainer>(m_graph, 1200.0f, 700.0f);
+    m_rootContainer->setLayoutMode(jf::JLayoutMode::Flex)
+                   ->setDirection(jf::JFlexDirection::Column)
+                   ->setGap(pad * 0.5f)
+                   ->setPadding(jf::JEdges(pad, pad * 0.5f, pad, 0.f))
+                   ->setAlignItems(jf::JAlignItems::Stretch)
+                   ->setShrinkStretchyFirst(true);
+
+    m_banner = m_rootContainer->add(std::make_unique<StatusBannerWidget>(m_graph));
+
+    auto tabs = std::make_unique<jf::JTabWidget>(m_graph, 1200.0f, 640.0f);
+    tabs->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    tabs->setVSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    m_tabs = m_rootContainer->add(std::move(tabs));
+
     buildDashboardTab();
     buildChartsTab();
     buildDtcTab();
@@ -57,15 +73,15 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
     m_tabs->addTab("Readiness & ECU", m_readinessPage.get());
     m_tabs->addTab("Raw AT/OBD Console", m_consolePage.get());
 
-    m_win.setCentralWidget(m_tabs.get());
+    m_win.setCentralWidget(m_rootContainer.get());
 
-    m_win.setStatusText("Ready — select a Bluetooth ELM327 adapter or Simulator and click Connect.");
+    m_win.setStatusText("Ready — plug in your ELM327, turn ignition ON, pick adapter above and click Connect.");
     m_win.setLiveStatus([this]() -> std::string {
         std::string s = m_statusSummary;
         if (m_lastInfo.hasBatteryVolts) {
             s += "  |  Batt: " + fmtNum(m_lastInfo.batteryVolts, 1) + " V";
         }
-        if (m_session.isConnected() && m_lastPollHz > 0.1) {
+        if (m_session.isConnected() && m_lastInfo.ecuResponding && m_lastPollHz > 0.1) {
             s += "  |  " + fmtNum(m_lastPollHz, 1) + " PID/s";
         }
         if (m_session.isCsvLogging()) {
@@ -74,6 +90,7 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
         return s;
     }, 300);
 
+    refreshBanner();
     wireSessionCallbacks();
     refreshDevices(false);
 }
@@ -119,8 +136,9 @@ void MainWindow::buildToolbar() {
     });
     tb.addSeparator();
     tb.addWidget(m_csvBtn.get(), 112.0f);
+    tb.addSeparator();
+    tb.addButton("Guide", [this] { showQuickStartGuide(); });
     if (m_onCheckUpdates) {
-        tb.addSeparator();
         tb.addButton("Check Updates", [this] { m_onCheckUpdates(); });
     }
 }
@@ -229,6 +247,11 @@ void MainWindow::buildChartsTab() {
 
     m_chartPage->add(std::move(ctrlRow));
 
+    m_chartPage->add(std::make_unique<jf::JLabel>(
+        m_graph,
+        "Telemetry Charts: Pick any two sensors for Left/Right Y-axes. Hover for exact values, scroll wheel to zoom X-axis, or click Record CSV above to log to ~/ELM327-logs/.",
+        980.0f));
+
     m_chartWidget = m_chartPage->add(std::make_unique<ChartWidget>(m_graph, 800.0f, 460.0f));
 
     m_primaryPidCombo->onIndexChanged.connect([this](int idx) {
@@ -310,28 +333,37 @@ void MainWindow::buildDtcTab() {
 
     auto readBtn = std::make_unique<jf::JButton>(m_graph, "Read Fault Codes & Freeze Frame", 240.0f);
     readBtn->onClicked.connect([this] {
-        if (m_session.isConnected()) {
-            m_win.showStatus("Scanning Mode 03 / 07 / 0A & Freeze Frame...", 3000);
-            m_session.requestDtcAndFreezeFrame();
-        } else {
-            m_win.showStatus("Connect to an adapter first.", 2500);
+        if (!m_session.isConnected()) {
+            jf::JDialog::message("Not Connected",
+                "Connect to your ELM327 adapter first:\n\n"
+                "1. Plug the ELM327 into the vehicle OBD-II port.\n"
+                "2. Turn the ignition key to ON (dash lights lit).\n"
+                "3. Select the adapter in the toolbar dropdown and click Connect.");
+            return;
         }
+        if (!m_lastInfo.ecuResponding) {
+            jf::JDialog::message("Vehicle ECU Not Responding",
+                "The ELM327 adapter is connected, but the car's ECU is not answering yet.\n\n"
+                "Turn the ignition key to ON (dash lights lit) — the app will automatically detect the ECU within 2–3 seconds.");
+            return;
+        }
+        m_win.showStatus("Scanning Mode 03 (Stored), Mode 07 (Pending), Mode 0A (Permanent) & Freeze Frame...", 3000);
+        m_session.requestDtcAndFreezeFrame();
     });
     btnRow->add(std::move(readBtn));
 
     auto clearBtn = std::make_unique<jf::JButton>(m_graph, "Clear DTCs & Reset MIL (Mode 04)", 240.0f);
-    clearBtn->onClicked.connect([this] {
-        if (m_session.isConnected()) {
-            m_win.showStatus("Clearing Diagnostic Trouble Codes (Mode 04)...", 3000);
-            m_session.requestClearDtcs();
-        } else {
-            m_win.showStatus("Connect to an adapter first.", 2500);
-        }
-    });
+    clearBtn->onClicked.connect([this] { handleClearDtcsClicked(); });
     btnRow->add(std::move(clearBtn));
 
-    m_dtcSummaryLabel = btnRow->add(std::make_unique<jf::JLabel>(m_graph, "No scan performed yet.", 400.0f));
+    m_dtcSummaryLabel = btnRow->add(std::make_unique<jf::JLabel>(m_graph, "Connect with ignition ON to scan fault codes.", 460.0f));
     m_dtcPage->add(std::move(btnRow));
+
+    m_dtcPage->add(std::make_unique<jf::JLabel>(
+        m_graph,
+        "How to clear codes: Turn engine OFF, switch ignition to ON (dash lights lit, 0 RPM), then click Clear DTCs. "
+        "Stored = confirmed fault (MIL ON)  |  Pending = seen once  |  Permanent = clears only after drive cycle.",
+        980.0f));
 
     auto dtcGrid = std::make_unique<jf::JDataGrid>(
         m_graph, std::vector<std::string>{"Code", "Status", "Description"});
@@ -339,9 +371,33 @@ void MainWindow::buildDtcTab() {
     dtcGrid->setColumnsResizable(true);
     dtcGrid->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     dtcGrid->setVSizePolicy(jf::JSizePolicyMode::Expanding, 2);
+    dtcGrid->onSelectionChanged.connect([this](int row) {
+        if (!m_dtcDetailLabel) return;
+        if (row < 0 || row >= static_cast<int>(m_lastDtcs.size())) {
+            m_dtcDetailLabel->setText("Tip: Select a fault code row above to inspect its status and clearing guidance.");
+            return;
+        }
+        const auto& d = m_lastDtcs[static_cast<size_t>(row)];
+        std::string hint;
+        switch (d.status) {
+            case DtcStatus::Stored:
+                hint = "Confirmed fault (turns Check Engine Light ON). Clears via Mode 04 with ignition ON & engine OFF; returns immediately if hardware fault is still active.";
+                break;
+            case DtcStatus::Pending:
+                hint = "Intermittent/first-trip fault detected once. Clears via Mode 04 or automatically if not seen on the next drive cycle.";
+                break;
+            case DtcStatus::Permanent:
+                hint = "Emissions-critical fault locked by ECU. Cannot be wiped with Mode 04 — clears automatically once the ECU's monitor passes after repair.";
+                break;
+        }
+        m_dtcDetailLabel->setText(d.code + " [" + dtcStatusName(d.status) + "]: " + d.description + "  —  " + hint);
+    });
     m_dtcGrid = m_dtcPage->add(std::move(dtcGrid));
 
-    m_ffHeaderLabel = m_dtcPage->add(std::make_unique<jf::JLabel>(m_graph, "Freeze Frame: None", 600.0f));
+    m_dtcDetailLabel = m_dtcPage->add(std::make_unique<jf::JLabel>(
+        m_graph, "Tip: Select a fault code row above to inspect its status and clearing guidance.", 980.0f));
+
+    m_ffHeaderLabel = m_dtcPage->add(std::make_unique<jf::JLabel>(m_graph, "Freeze Frame (snapshot recorded when fault triggered): None", 700.0f));
 
     auto ffGrid = std::make_unique<jf::JDataGrid>(
         m_graph, std::vector<std::string>{"Parameter", "Captured Value", "Unit"});
@@ -390,6 +446,11 @@ void MainWindow::buildReadinessTab() {
 
     m_milStatusLabel = topRow->add(std::make_unique<jf::JLabel>(m_graph, "MIL Status: Unknown", 520.0f));
     m_readinessPage->add(std::move(topRow));
+
+    m_readinessPage->add(std::make_unique<jf::JLabel>(
+        m_graph,
+        "Emissions Readiness: Monitors track self-tests run by the ECU. Clearing DTCs resets monitors to 'Not Ready' until a normal drive cycle completes.",
+        980.0f));
 
     auto vGrid = std::make_unique<jf::JDataGrid>(
         m_graph, std::vector<std::string>{"Vehicle / Adapter Field", "Value"});
@@ -450,6 +511,11 @@ void MainWindow::buildConsoleTab() {
 
     m_consolePage->add(std::move(quickRow));
 
+    m_consolePage->add(std::make_unique<jf::JLabel>(
+        m_graph,
+        "Raw ELM327 Terminal: AT commands talk to the dongle (ATI=firmware, ATRV=battery V, ATDP=protocol). Hex commands talk to the ECU (010C=RPM, 0105=Coolant, 03=Read DTCs, 04=Clear DTCs).",
+        980.0f));
+
     // Read-only terminal output
     auto logView = std::make_unique<jf::JTextArea>(m_graph, "Raw ELM327 AT / OBD-II replies appear here...", 800.0f, 400.0f);
     logView->setReadOnly(true);
@@ -486,22 +552,39 @@ void MainWindow::wireSessionCallbacks() {
         appendConsole("[status] " + msg);
         switch (s) {
             case ElmSession::State::Connected:
+                m_lastError.clear();
                 m_connectBtn->setLabel("Disconnect");
                 break;
             case ElmSession::State::Connecting:
+                m_lastError.clear();
                 m_connectBtn->setLabel("Cancel");
                 break;
             case ElmSession::State::Disconnected:
-            case ElmSession::State::Error:
+                m_lastError.clear();
                 m_connectBtn->setLabel("Connect");
                 m_csvBtn->setLabel("Record CSV");
                 m_lastPollHz = 0.0;
+                m_hasRpm = false;
+                m_lastRpm = 0.0;
+                m_lastInfo = VehicleInfo{};
+                break;
+            case ElmSession::State::Error:
+                m_lastError = msg;
+                m_connectBtn->setLabel("Connect");
+                m_csvBtn->setLabel("Record CSV");
+                m_lastPollHz = 0.0;
+                m_hasRpm = false;
+                m_lastRpm = 0.0;
+                m_lastInfo = VehicleInfo{};
+                jf::JDialog::message("Connection Error", msg);
                 break;
         }
+        refreshBanner();
     };
 
     m_session.onVehicleInfo = [this](VehicleInfo info) {
         updateVehicleDisplay(info);
+        refreshBanner();
     };
 
     m_session.onLiveBatch = [this](std::vector<LiveSample> samples, double pollHz) {
@@ -510,17 +593,29 @@ void MainWindow::wireSessionCallbacks() {
 
     m_session.onDtcReport = [this](std::vector<DtcCode> dtcs, FreezeFrame ff) {
         updateDtcDisplay(dtcs, ff);
+        refreshBanner();
     };
 
     m_session.onClearResult = [this](bool accepted, std::string msg) {
-        m_win.showStatus(msg, accepted ? 4500 : 8000);
-        if (!accepted && m_dtcSummaryLabel) {
-            m_dtcSummaryLabel->setText(msg);
+        m_win.showStatus(msg, accepted ? 5000 : 8000);
+        if (accepted) {
+            m_justClearedDtcs = true;
+            m_banner->setBanner(StatusBannerWidget::Severity::Success,
+                                "Fault codes cleared & Check Engine Light reset!",
+                                "ECU replied 44 (OK). Re-scanning ECU to confirm no active faults remain...");
+        } else {
+            m_justClearedDtcs = false;
+            if (m_dtcSummaryLabel) m_dtcSummaryLabel->setText(msg);
+            m_banner->setBanner(StatusBannerWidget::Severity::Danger,
+                                "ECU refused to clear fault codes",
+                                msg);
+            jf::JDialog::message("Could Not Clear Fault Codes", msg);
         }
     };
 
     m_session.onReadiness = [this](ReadinessReport report) {
         updateReadinessDisplay(report);
+        refreshBanner();
     };
 
     m_session.onRawReply = [this](std::string cmd, std::string reply, bool ok) {
@@ -678,12 +773,26 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
 
         // Update 6 primary dashboard gauges (supports both gasoline Throttle 0x11 and diesel Pedal D 0x49)
         switch (s.pid) {
-            case 0x0C: m_rpmGauge->setValue(s.value); break;
+            case 0x0C: {
+                const bool wasRunning = m_hasRpm && m_lastRpm > 100.0;
+                const bool nowRunning = s.value > 100.0;
+                m_rpmGauge->setValue(s.value);
+                m_lastRpm = s.value;
+                m_hasRpm = true;
+                if (wasRunning != nowRunning) refreshBanner();
+                break;
+            }
             case 0x0D: m_speedGauge->setValue(s.value); break;
             case 0x05: m_coolantGauge->setValue(s.value); break;
             case 0x04: m_loadGauge->setValue(s.value); break;
             case 0x11:
-            case 0x49: m_throttleGauge->setValue(s.value); break;
+                m_throttleGauge->setLabel("Throttle Pos.");
+                m_throttleGauge->setValue(s.value);
+                break;
+            case 0x49:
+                m_throttleGauge->setLabel("Accel Pedal D");
+                m_throttleGauge->setValue(s.value);
+                break;
             case 0x0B: m_mapGauge->setValue(s.value); break;
             default: break;
         }
@@ -731,6 +840,8 @@ void MainWindow::updateVehicleDisplay(const VehicleInfo& info) {
 
 void MainWindow::updateDtcDisplay(const std::vector<DtcCode>& dtcs, const FreezeFrame& ff) {
     const auto& st = jf::JStyle::current();
+    m_lastDtcs = dtcs;
+    m_lastDtcCount = static_cast<int>(dtcs.size());
 
     std::vector<std::vector<std::string>> rows;
     std::vector<jf::JDataGrid::RowTint> tints;
@@ -755,20 +866,33 @@ void MainWindow::updateDtcDisplay(const std::vector<DtcCode>& dtcs, const Freeze
     if (rows.empty()) {
         rows.push_back({"--", "Clean", "No Diagnostic Trouble Codes reported."});
         tints.push_back({st.Success[0], st.Success[1], st.Success[2], 35});
-        m_dtcSummaryLabel->setText("No fault codes found.");
+        m_dtcSummaryLabel->setText(m_justClearedDtcs ? "All fault codes cleared! ECU reports 0 codes." : "No fault codes found.");
+        if (m_justClearedDtcs) {
+            jf::JDialog::message("Fault Codes Cleared",
+                "Success! The ECU cleared all stored & pending fault codes and reset the Check Engine Light (MIL).\n\n"
+                "Note: Emissions readiness monitors have also been reset to 'Not Ready' until a normal drive cycle completes.");
+            m_justClearedDtcs = false;
+        }
     } else {
         m_dtcSummaryLabel->setText(
             "Found " + std::to_string(dtcs.size()) + " code(s): " +
             std::to_string(storedCnt) + " stored, " +
             std::to_string(pendingCnt) + " pending, " +
             std::to_string(permCnt) + " permanent.");
+        if (m_justClearedDtcs) {
+            jf::JDialog::message("Clear Completed — Active Faults Remain",
+                "The ECU accepted the clear (44), but " + std::to_string(dtcs.size()) +
+                " fault code(s) returned immediately.\n\n"
+                "This usually means a hard active electrical/sensor fault is still present (or a Permanent emissions code that only clears after a passing drive cycle).");
+            m_justClearedDtcs = false;
+        }
     }
 
     m_dtcGrid->setRows(rows);
     m_dtcGrid->setRowTints(std::move(tints));
 
     if (ff.triggerDtc.empty()) {
-        m_ffHeaderLabel->setText("Freeze Frame: None stored");
+        m_ffHeaderLabel->setText("Freeze Frame (snapshot recorded when fault triggered): None stored");
         m_ffGrid->setRows({});
     } else {
         m_ffHeaderLabel->setText("Freeze Frame Trigger: " + ff.triggerDtc + " — " + ff.triggerDesc);
@@ -782,6 +906,7 @@ void MainWindow::updateDtcDisplay(const std::vector<DtcCode>& dtcs, const Freeze
 
 void MainWindow::updateReadinessDisplay(const ReadinessReport& report) {
     const auto& st = jf::JStyle::current();
+    m_milOn = report.milOn;
 
     std::string milTxt = std::string("MIL (Check Engine Light): ") +
         (report.milOn ? "ON" : "OFF") +
@@ -832,6 +957,130 @@ void MainWindow::sendConsoleInput() {
     }
     appendConsole("> " + cmd);
     m_session.sendRawCommand(cmd);
+}
+
+void MainWindow::handleClearDtcsClicked() {
+    if (!m_session.isConnected()) {
+        jf::JDialog::message("Not Connected",
+            "Connect to your ELM327 adapter first before clearing fault codes.");
+        return;
+    }
+    if (!m_lastInfo.ecuResponding) {
+        jf::JDialog::message("Vehicle Ignition Off / ECU Asleep",
+            "The ELM327 adapter is connected, but the vehicle ECU is not responding.\n\n"
+            "Turn the ignition key to ON (dash lights lit, engine OFF), wait 2–3 seconds for the banner to turn green, then click Clear DTCs again.");
+        return;
+    }
+    if (m_hasRpm && m_lastRpm > 100.0) {
+        jf::JDialog::message("Turn Engine OFF Before Clearing DTCs",
+            "The engine is currently running (" + fmtNum(m_lastRpm, 0) + " RPM).\n\n"
+            "Most vehicle ECUs refuse to clear fault codes while the engine is running (error 7F 04 22: Conditions Not Correct).\n\n"
+            "1. Turn the engine OFF.\n"
+            "2. Turn the ignition key back to ON (dash lights lit, 0 RPM).\n"
+            "3. Click 'Clear DTCs & Reset MIL (Mode 04)' again.");
+        return;
+    }
+
+    jf::JDialogOptions opts;
+    opts.okLabel = "Clear DTCs";
+    opts.cancelLabel = "Cancel";
+    jf::JDialog::confirm(
+        "Clear All Fault Codes (Mode 04)?",
+        "This will erase all stored & pending fault codes, clear the freeze frame, turn off the Check Engine Light (MIL), and reset emissions readiness monitors.\n\n"
+        "Make sure the ignition is ON and the engine is OFF.",
+        [this] {
+            m_win.showStatus("Sending Mode 04 (Clear DTCs & Reset MIL)...", 4000);
+            m_banner->setBanner(StatusBannerWidget::Severity::Info,
+                                "Clearing fault codes (Mode 04)...",
+                                "Waiting for ECU confirmation (44)...");
+            m_session.requestClearDtcs();
+        },
+        {},
+        opts);
+}
+
+void MainWindow::showQuickStartGuide() {
+    jf::JDialog::message(
+        "ELM327 OBD-II Quick Start Guide",
+        "1. CONNECTING:\n"
+        "   - Plug your Bluetooth ELM327 dongle into the car's OBD-II port.\n"
+        "   - Pair it once in Ubuntu Bluetooth settings (default PIN: 1234 or 0000).\n"
+        "   - Turn the car's ignition key to ON (dash lights lit).\n"
+        "   - Select your adapter in the toolbar (or click Scan BT) and click Connect.\n\n"
+        "2. CLEARING FAULT CODES (DTCs):\n"
+        "   - Always turn the ENGINE OFF with IGNITION ON (0 RPM).\n"
+        "   - Open 'Fault Codes (DTCs)' and click 'Clear DTCs & Reset MIL (Mode 04)'.\n"
+        "   - If the engine is running, the ECU will refuse with 7F 04 22.\n\n"
+        "3. LIVE DATA & RECORDING:\n"
+        "   - Use 'Live Dashboard' for real-time gauges and sensor Min/Max values.\n"
+        "   - Use 'Telemetry Charts' to graph any two sensors (hover for values, scroll to zoom).\n"
+        "   - Click 'Record CSV' in the toolbar to save drive logs to ~/ELM327-logs/.\n\n"
+        "4. TESTING WITHOUT A CAR:\n"
+        "   - Pick '[Simulator] Built-in ELM327 v1.5 ECU' from the dropdown and click Connect.");
+}
+
+void MainWindow::refreshBanner() {
+    if (!m_banner) return;
+    const auto st = m_session.state();
+
+    if (st == ElmSession::State::Error) {
+        m_banner->setBanner(
+            StatusBannerWidget::Severity::Danger,
+            "Connection Failed",
+            m_lastError.empty() ? "Check adapter power, Bluetooth range, and pairing (PIN 1234 / 0000)." : m_lastError);
+        return;
+    }
+
+    if (st == ElmSession::State::Connecting) {
+        m_banner->setBanner(
+            StatusBannerWidget::Severity::Info,
+            m_statusSummary,
+            "Keep ignition ON and stay within Bluetooth range of the ELM327 dongle.");
+        return;
+    }
+
+    if (st == ElmSession::State::Disconnected) {
+        m_banner->setBanner(
+            StatusBannerWidget::Severity::Info,
+            "Not Connected — Ready to Diagnose",
+            "1. Plug ELM327 into OBD-II port   2. Turn ignition ON (engine OFF to clear codes)   3. Pick adapter above & click Connect (or click Guide).");
+        return;
+    }
+
+    // Connected to ELM327 adapter
+    if (!m_lastInfo.ecuResponding) {
+        std::string head = "ELM327 Adapter Ready (" +
+            (m_lastInfo.adapterId.empty() ? std::string("ELM327") : m_lastInfo.adapterId) +
+            (m_lastInfo.hasBatteryVolts ? (", " + fmtNum(m_lastInfo.batteryVolts, 1) + " V") : "") +
+            ") — Waiting for Vehicle ECU";
+        m_banner->setBanner(
+            StatusBannerWidget::Severity::Warning,
+            head,
+            "Vehicle ECU did not reply yet (" +
+            (m_lastInfo.ecuStatusDetail.empty() ? std::string("UNABLE TO CONNECT") : m_lastInfo.ecuStatusDetail) +
+            "). Turn ignition key to ON (dash lights lit) — live data will start automatically.");
+        return;
+    }
+
+    // Connected AND ECU responding!
+    std::string head = "Connected to Vehicle ECU";
+    if (!m_lastInfo.protocol.empty()) head += "  —  " + m_lastInfo.protocol;
+    if (!m_lastInfo.vin.empty())      head += "  |  VIN: " + m_lastInfo.vin;
+
+    if (m_milOn || m_lastDtcCount > 0) {
+        std::string detail = std::string(m_milOn ? "Check Engine Light (MIL) is ON  |  " : "") +
+            std::to_string(m_lastDtcCount) + " fault code(s) found. Open 'Fault Codes (DTCs)' to inspect or clear (turn engine OFF, key ON to clear).";
+        m_banner->setBanner(StatusBannerWidget::Severity::Warning, head, detail);
+    } else {
+        std::string detail = "Check Engine Light (MIL): OFF  |  0 fault codes  |  " +
+            std::to_string(m_lastInfo.supportedPids.size()) + " supported live PIDs.";
+        if (m_hasRpm && m_lastRpm > 100.0) {
+            detail += "  |  Engine running (" + fmtNum(m_lastRpm, 0) + " RPM)";
+        } else {
+            detail += "  |  Ignition ON (Engine OFF)";
+        }
+        m_banner->setBanner(StatusBannerWidget::Severity::Success, head, detail);
+    }
 }
 
 } // namespace elm
