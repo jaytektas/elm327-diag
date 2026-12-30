@@ -6,6 +6,19 @@ namespace elm {
 
 std::string DtcDatabase::lookup(const std::string& code) {
     static const std::unordered_map<std::string, const char*> kKnown = {
+        // Fuel Rail / Common Rail / Metering (P00xx)
+        {"P0001", "Fuel Volume Regulator Control Circuit / Open"},
+        {"P0002", "Fuel Volume Regulator Control Circuit Range/Performance"},
+        {"P0003", "Fuel Volume Regulator Control Circuit Low"},
+        {"P0004", "Fuel Volume Regulator Control Circuit High"},
+        {"P0016", "Crankshaft Position - Camshaft Position Correlation (Bank 1 Sensor A)"},
+        {"P0087", "Fuel Rail/System Pressure - Too Low"},
+        {"P0088", "Fuel Rail/System Pressure - Too High"},
+        {"P0089", "Fuel Pressure Regulator 1 Performance"},
+        {"P0090", "Fuel Pressure Regulator 1 Control Circuit"},
+        {"P0093", "Fuel System Leak Detected - Large Leak"},
+        {"P0094", "Fuel System Leak Detected - Small Leak"},
+
         // Fuel & Air Metering
         {"P0100", "Mass or Volume Air Flow (MAF) Circuit Malfunction"},
         {"P0101", "Mass or Volume Air Flow (MAF) Circuit Range/Performance"},

@@ -669,13 +669,14 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
         const PidDefinition* def = ObdDecoder::findPid(s.pid);
         int dec = def ? def->decimals : 2;
 
-        // Update 6 primary dashboard gauges
+        // Update 6 primary dashboard gauges (supports both gasoline Throttle 0x11 and diesel Pedal D 0x49)
         switch (s.pid) {
             case 0x0C: m_rpmGauge->setValue(s.value); break;
             case 0x0D: m_speedGauge->setValue(s.value); break;
             case 0x05: m_coolantGauge->setValue(s.value); break;
             case 0x04: m_loadGauge->setValue(s.value); break;
-            case 0x11: m_throttleGauge->setValue(s.value); break;
+            case 0x11:
+            case 0x49: m_throttleGauge->setValue(s.value); break;
             case 0x0B: m_mapGauge->setValue(s.value); break;
             default: break;
         }

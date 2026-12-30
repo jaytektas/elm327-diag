@@ -77,28 +77,35 @@ bool parseHexLine(const std::string& line, std::vector<uint8_t>& outBytes) {
 
 const std::vector<PidDefinition>& ObdDecoder::pidCatalog() {
     static const std::vector<PidDefinition> kPids = {
-        {0x0C, "RPM",     "Engine RPM",             "rpm",   0.0,  7000.0, 5500.0, 6300.0, true,  0},
-        {0x0D, "SPEED",   "Vehicle Speed",          "km/h",  0.0,   200.0,  130.0,  160.0, true,  0},
-        {0x05, "COOLANT", "Coolant Temperature",    "C",   -20.0,   125.0,  102.0,  112.0, true,  1},
-        {0x04, "LOAD",    "Calculated Engine Load", "%",     0.0,   100.0,   80.0,   92.0, true,  1},
-        {0x11, "THROTTLE","Throttle Position",      "%",     0.0,   100.0,   85.0,   95.0, false, 1},
-        {0x0B, "MAP",     "Intake Manifold Press.", "kPa",   0.0,   255.0,  180.0,  220.0, true,  0},
-        {0x10, "MAF",     "Mass Air Flow",          "g/s",   0.0,   250.0,    0.0,    0.0, false, 2},
-        {0x0F, "IAT",     "Intake Air Temp",        "C",   -20.0,   100.0,   55.0,   70.0, true,  1},
-        {0x0E, "TIMING",  "Timing Advance",         "deg", -20.0,    60.0,    0.0,    0.0, false, 1},
-        {0x06, "STFT1",   "Short Term Fuel Trim B1","%",   -25.0,    25.0,   15.0,   20.0, false, 1},
-        {0x07, "LTFT1",   "Long Term Fuel Trim B1", "%",   -25.0,    25.0,   15.0,   20.0, false, 1},
-        {0x08, "STFT2",   "Short Term Fuel Trim B2","%",   -25.0,    25.0,   15.0,   20.0, false, 1},
-        {0x09, "LTFT2",   "Long Term Fuel Trim B2", "%",   -25.0,    25.0,   15.0,   20.0, false, 1},
-        {0x42, "VOLT",    "Control Module Voltage", "V",     9.0,    16.0,   12.0,   15.2, false, 2},
-        {0x2F, "FUEL",    "Fuel Tank Level",        "%",     0.0,   100.0,    0.0,    0.0, false, 1},
-        {0x14, "O2B1S1",  "O2 Sensor B1S1 Voltage", "V",     0.0,     1.2,    0.0,    0.0, false, 3},
-        {0x33, "BARO",    "Barometric Pressure",    "kPa",  60.0,   115.0,    0.0,    0.0, false, 0},
-        {0x44, "LAMBDA",  "Commanded Equiv. Ratio", "λ",     0.5,     1.5,    0.0,    0.0, false, 3},
-        {0x46, "AMBIENT", "Ambient Air Temp",       "C",   -20.0,    60.0,    0.0,    0.0, false, 1},
-        {0x5C, "OILTEMP", "Engine Oil Temp",        "C",   -20.0,   145.0,  115.0,  130.0, true,  1},
-        {0x1F, "RUNTIME", "Run Time Since Start",   "s",     0.0,  7200.0,    0.0,    0.0, false, 0},
-        {0x21, "MILDIST", "Distance With MIL On",   "km",    0.0, 10000.0,    0.0,    0.0, false, 0}
+        {0x0C, "RPM",     "Engine RPM",             "rpm",   0.0,   7000.0,  5500.0,  6300.0, true,  0},
+        {0x0D, "SPEED",   "Vehicle Speed",          "km/h",  0.0,    200.0,   130.0,   160.0, true,  0},
+        {0x05, "COOLANT", "Coolant Temperature",    "C",   -20.0,    125.0,   102.0,   112.0, true,  1},
+        {0x04, "LOAD",    "Calculated Engine Load", "%",     0.0,    100.0,    80.0,    92.0, true,  1},
+        {0x11, "THROTTLE","Throttle Position",      "%",     0.0,    100.0,    85.0,    95.0, false, 1},
+        {0x49, "PEDAL_D", "Accelerator Pedal D",    "%",     0.0,    100.0,    85.0,    95.0, false, 1},
+        {0x4A, "PEDAL_E", "Accelerator Pedal E",    "%",     0.0,    100.0,    85.0,    95.0, false, 1},
+        {0x0B, "MAP",     "Intake Manifold Press.", "kPa",   0.0,    255.0,   180.0,   220.0, true,  0},
+        {0x23, "RAIL_P",  "Fuel Rail Gauge Press.", "kPa",   0.0, 180000.0,140000.0,165000.0, true,  0},
+        {0x2C, "EGR_CMD", "Commanded EGR",          "%",     0.0,    100.0,     0.0,     0.0, false, 1},
+        {0x2D, "EGR_ERR", "EGR Error",              "%",  -100.0,    100.0,     0.0,     0.0, false, 1},
+        {0x10, "MAF",     "Mass Air Flow",          "g/s",   0.0,    250.0,     0.0,     0.0, false, 2},
+        {0x0F, "IAT",     "Intake Air Temp",        "C",   -20.0,    100.0,    55.0,    70.0, true,  1},
+        {0x0E, "TIMING",  "Timing Advance",         "deg", -20.0,     60.0,     0.0,     0.0, false, 1},
+        {0x06, "STFT1",   "Short Term Fuel Trim B1","%",   -25.0,     25.0,    15.0,    20.0, false, 1},
+        {0x07, "LTFT1",   "Long Term Fuel Trim B1", "%",   -25.0,     25.0,    15.0,    20.0, false, 1},
+        {0x08, "STFT2",   "Short Term Fuel Trim B2","%",   -25.0,     25.0,    15.0,    20.0, false, 1},
+        {0x09, "LTFT2",   "Long Term Fuel Trim B2", "%",   -25.0,     25.0,    15.0,    20.0, false, 1},
+        {0x42, "VOLT",    "Control Module Voltage", "V",     9.0,     16.0,    12.0,    15.2, false, 2},
+        {0x2F, "FUEL",    "Fuel Tank Level",        "%",     0.0,    100.0,     0.0,     0.0, false, 1},
+        {0x14, "O2B1S1",  "O2 Sensor B1S1 Voltage", "V",     0.0,      1.2,     0.0,     0.0, false, 3},
+        {0x33, "BARO",    "Barometric Pressure",    "kPa",  60.0,    115.0,     0.0,     0.0, false, 0},
+        {0x44, "LAMBDA",  "Commanded Equiv. Ratio", "λ",     0.5,      1.5,     0.0,     0.0, false, 3},
+        {0x46, "AMBIENT", "Ambient Air Temp",       "C",   -20.0,     60.0,     0.0,     0.0, false, 1},
+        {0x5C, "OILTEMP", "Engine Oil Temp",        "C",   -20.0,    145.0,   115.0,   130.0, true,  1},
+        {0x1F, "RUNTIME", "Run Time Since Start",   "s",     0.0,   7200.0,     0.0,     0.0, false, 0},
+        {0x21, "MILDIST", "Distance With MIL On",   "km",    0.0,  10000.0,     0.0,     0.0, false, 0},
+        {0x30, "WARMUPS", "Warm-ups Since Clear",   "cnt",   0.0,    255.0,     0.0,     0.0, false, 0},
+        {0x31, "CLRDIST", "Distance Since Clear",   "km",    0.0,  65535.0,     0.0,     0.0, false, 0}
     };
     return kPids;
 }
@@ -117,21 +124,28 @@ std::vector<uint8_t> ObdDecoder::parseResponseBytes(const std::string& raw,
     std::vector<uint8_t> stream;
 
     bool multiFrame = false;
+    size_t isoTpTotalLen = 0;
     for (const auto& line : lines) {
         std::string t = trim(line);
+        if (t.size() == 3 && isHexDigit(t[0]) && isHexDigit(t[1]) && isHexDigit(t[2])) {
+            isoTpTotalLen = static_cast<size_t>((hexVal(t[0]) << 8) | (hexVal(t[1]) << 4) | hexVal(t[2]));
+        }
         if (t.size() >= 2 && isHexDigit(t[0]) && t[1] == ':') {
             multiFrame = true;
-            break;
         }
     }
 
     if (multiFrame) {
-        // Reassemble ISO-TP indexed frames (0:, 1:, 2:, ...)
+        // Reassemble ISO-TP indexed frames (0:, 1:, 2:, ...) and trim trailing CAN padding
+        // using the 3-hex-digit ISO-TP byte length header when present (e.g. "00A" = 10 bytes).
         for (const auto& line : lines) {
             std::string t = trim(line);
             if (t.size() >= 2 && isHexDigit(t[0]) && t[1] == ':') {
                 parseHexLine(t, stream);
             }
+        }
+        if (isoTpTotalLen > 0 && stream.size() > isoTpTotalLen) {
+            stream.resize(isoTpTotalLen);
         }
     } else {
         for (const auto& line : lines) {
@@ -189,7 +203,10 @@ bool ObdDecoder::decodePidValue(uint8_t pid, const std::vector<uint8_t>& d, doub
     switch (pid) {
         case 0x04: // Calculated engine load (%)
         case 0x11: // Throttle position (%)
+        case 0x2C: // Commanded EGR (%)
         case 0x2F: // Fuel tank level (%)
+        case 0x49: // Accelerator pedal position D (%)
+        case 0x4A: // Accelerator pedal position E (%)
             if (d.size() < 1) return false;
             outVal = A() * 100.0 / 255.0;
             return true;
@@ -206,15 +223,22 @@ bool ObdDecoder::decodePidValue(uint8_t pid, const std::vector<uint8_t>& d, doub
         case 0x07: // LTFT Bank 1 (%)
         case 0x08: // STFT Bank 2 (%)
         case 0x09: // LTFT Bank 2 (%)
+        case 0x2D: // EGR Error (%)
             if (d.size() < 1) return false;
             outVal = (A() - 128.0) * 100.0 / 128.0;
             return true;
 
         case 0x0B: // Intake MAP (kPa)
         case 0x0D: // Vehicle speed (km/h)
+        case 0x30: // Warm-ups since codes cleared
         case 0x33: // Barometric pressure (kPa)
             if (d.size() < 1) return false;
             outVal = A();
+            return true;
+
+        case 0x23: // Fuel Rail Gauge Pressure (diesel/GDI, kPa)
+            if (d.size() < 2) return false;
+            outVal = (A() * 256.0 + B()) * 10.0;
             return true;
 
         case 0x0C: // Engine RPM
@@ -240,6 +264,7 @@ bool ObdDecoder::decodePidValue(uint8_t pid, const std::vector<uint8_t>& d, doub
 
         case 0x1F: // Run time since engine start (s)
         case 0x21: // Distance traveled with MIL on (km)
+        case 0x31: // Distance traveled since codes cleared (km)
             if (d.size() < 2) return false;
             outVal = A() * 256.0 + B();
             return true;
@@ -331,14 +356,27 @@ std::vector<DtcCode> ObdDecoder::decodeDtcResponse(const std::string& raw, DtcSt
     // CAN (ISO 15765-4) responses start with a 1-byte DTC count before pairs; legacy ISO 9141/KWP
     // responses omit the count byte (even number of bytes, typically 6 bytes padded with 00).
     size_t startIdx = 0;
+    size_t maxPairs = payload.size() / 2;
     if ((payload.size() % 2) == 1) {
-        // Odd byte count -> first byte is definitely CAN DTC count.
         startIdx = 1;
+        maxPairs = std::min<size_t>(payload[0], (payload.size() - 1) / 2);
+    } else if (payload.size() >= 3 && payload[0] > 0 && payload[0] <= 20 &&
+               (1 + static_cast<size_t>(payload[0]) * 2) <= payload.size()) {
+        // Multi-frame CAN response with trailing zero padding (even byte length)
+        bool trailingZeros = true;
+        for (size_t k = 1 + static_cast<size_t>(payload[0]) * 2; k < payload.size(); ++k) {
+            if (payload[k] != 0x00) { trailingZeros = false; break; }
+        }
+        if (trailingZeros) {
+            startIdx = 1;
+            maxPairs = payload[0];
+        }
     } else if (payload.size() >= 2 && payload[0] == 0x00 && payload[1] == 0x00) {
         return out;
     }
 
-    for (size_t i = startIdx; i + 1 < payload.size(); i += 2) {
+    size_t decodedPairs = 0;
+    for (size_t i = startIdx; i + 1 < payload.size() && decodedPairs < maxPairs; i += 2, ++decodedPairs) {
         std::string code = decodeDtcPair(payload[i], payload[i + 1]);
         if (code.empty()) continue;
         // Deduplicate

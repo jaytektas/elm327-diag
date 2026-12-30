@@ -68,6 +68,23 @@ void testDtcDecoding() {
     assert(pend.size() == 1);
     assert(pend[0].code == "P0420");
     assert(pend[0].status == DtcStatus::Pending);
+
+    // Real vehicle ISO-TP multi-frame Mode 03 with 4 DTCs + CAN zero padding:
+    // 00A = 10 bytes: 43 04 0093 0340 0404 0401
+    auto realDtcs = ObdDecoder::decodeDtcResponse(
+        "00A\r0: 430400930340\r1: 04040401000000\r", DtcStatus::Stored);
+    assert(realDtcs.size() == 4);
+    assert(realDtcs[0].code == "P0093");
+    assert(realDtcs[1].code == "P0340");
+    assert(realDtcs[2].code == "P0404");
+    assert(realDtcs[3].code == "P0401");
+    assert(DtcDatabase::lookup("P0093").find("Large Leak") != std::string::npos);
+
+    // Diesel Fuel Rail Gauge Pressure (PID 0x23): 03 DC -> 988 * 10 = 9880 kPa
+    auto railBytes = ObdDecoder::parseResponseBytes("412303DC", 0x41, 0x23);
+    double railKpa = 0.0;
+    assert(ObdDecoder::decodePidValue(0x23, railBytes, railKpa));
+    assert(approx(railKpa, 9880.0));
 }
 
 void testMultiFrameVinAndReadiness() {

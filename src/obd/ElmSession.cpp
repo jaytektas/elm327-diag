@@ -165,7 +165,7 @@ bool ElmSession::initializeElm(IElmTransport& t, VehicleInfo& info) {
 
 void ElmSession::querySupportedPids(IElmTransport& t, VehicleInfo& info) {
     info.supportedPids.clear();
-    const uint8_t bases[3] = {0x00, 0x20, 0x40};
+    const uint8_t bases[6] = {0x00, 0x20, 0x40, 0x60, 0x80, 0xA0};
     for (uint8_t base : bases) {
         std::string reply;
         if (!t.exchange(formatPidCmd(0x01, base), reply, 5000)) break;
@@ -258,7 +258,7 @@ void ElmSession::queryDtcsAndFreezeFrame(IElmTransport& t) {
     }
 
     if (!ff.triggerDtc.empty()) {
-        const uint8_t ffPids[] = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x0B, 0x06, 0x07};
+        const uint8_t ffPids[] = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x49, 0x0B, 0x23, 0x2C, 0x06, 0x07};
         for (uint8_t pid : ffPids) {
             const PidDefinition* def = ObdDecoder::findPid(pid);
             if (!def) continue;
@@ -403,8 +403,8 @@ void ElmSession::workerLoop(std::unique_ptr<IElmTransport> transport) {
             activePids = m_activePids;
         }
 
-        // Core 6 gauge PIDs polled every sweep, plus 2 rotating secondary PIDs per sweep.
-        static const uint8_t kPriorityPids[] = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x0B};
+        // Core gauge PIDs polled every sweep, plus 2 rotating secondary PIDs per sweep.
+        static const uint8_t kPriorityPids[] = {0x0C, 0x0D, 0x05, 0x04, 0x11, 0x49, 0x0B, 0x23};
         std::vector<uint8_t> sweep;
         std::vector<uint8_t> secondary;
         for (uint8_t pid : activePids) {
