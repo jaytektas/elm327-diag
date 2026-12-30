@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../obd/MonitorConfig.h"
 #include <j/core/CanvasWidget.h>
 #include <j/core/JStyle.h>
 
@@ -11,7 +12,8 @@
 namespace elm {
 
 // Radial automotive gauge widget built on jf::JCanvasWidget.
-// All colors and corner radii resolve from jf::JStyle::current() — zero hardcoded theme values.
+// Supports configurable Min/Max range plus BOTH low-side and high-side Warning/Danger zones.
+// All colors and corner radii resolve from jf::JStyle::current().
 class GaugeWidget : public jf::JCanvasWidget {
 public:
     GaugeWidget(jf::JSceneGraph& graph,
@@ -20,26 +22,40 @@ public:
                 double minVal,
                 double maxVal,
                 int decimals = 0,
-                double warnVal = 0.0,
-                double dangerVal = 0.0,
-                bool hasZones = false)
+                double highWarn = 0.0,
+                double highDanger = 0.0,
+                bool hasHighZones = false)
         : jf::JCanvasWidget(graph, "GaugeWidget"),
           m_label(std::move(label)),
           m_unit(std::move(unit)),
           m_min(minVal),
           m_max(maxVal),
           m_decimals(decimals),
-          m_warn(warnVal),
-          m_danger(dangerVal),
-          m_hasZones(hasZones)
+          m_highWarn(highWarn),
+          m_highDanger(highDanger),
+          m_hasHigh(hasHighZones)
     {
         auto& l = m_graph.getLayout(m_nodeId);
-        l.minWidth = 150.0f;
-        l.minHeight = 145.0f;
-        l.boundingBox.width = 180.0f;
-        l.boundingBox.height = 160.0f;
+        l.minWidth = 140.0f;
+        l.minHeight = 135.0f;
+        l.boundingBox.width = 175.0f;
+        l.boundingBox.height = 152.0f;
         setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
         setVSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    }
+
+    void applyRule(const MonitorRule& r) {
+        m_min        = r.minRange;
+        m_max        = (r.maxRange > r.minRange) ? r.maxRange : (r.minRange + 1.0);
+        m_decimals   = r.decimals;
+        m_unit       = r.unit;
+        m_hasLow     = r.enabled && r.hasLow;
+        m_lowWarn    = r.lowWarn;
+        m_lowDanger  = r.lowDanger;
+        m_hasHigh    = r.enabled && r.hasHigh;
+        m_highWarn   = r.highWarn;
+        m_highDanger = r.highDanger;
+        invalidate();
     }
 
     void setValue(double v) {
@@ -66,7 +82,22 @@ public:
 
     void draw(jf::JCanvas& c, float w, float h) override {
         const auto& st = jf::JStyle::current();
-        c.rect(0.f, 0.f, w, h, st.Surface1, st.cornerRadius, st.borderWidth, st.Border);
+
+        // Determine current alert severity for border highlight & arc color
+        AlertLevel alert = AlertLevel::Ok;
+        if (m_hasValue) {
+            if ((m_hasHigh && m_value >= m_highDanger) || (m_hasLow && m_value <= m_lowDanger)) {
+                alert = AlertLevel::Danger;
+            } else if ((m_hasHigh && m_value >= m_highWarn) || (m_hasLow && m_value <= m_lowWarn)) {
+                alert = AlertLevel::Warning;
+            }
+        }
+
+        const uint8_t* cardBorder = (alert == AlertLevel::Danger)  ? st.Danger
+                                  : (alert == AlertLevel::Warning) ? st.Warning
+                                  : st.Border;
+        const float borderW = (alert != AlertLevel::Ok) ? (st.borderWidth + 1.0f) : st.borderWidth;
+        c.rect(0.f, 0.f, w, h, st.Surface1, st.cornerRadius, borderW, cardBorder);
 
         const float pad = st.fieldPadding;
         const float lh  = jf::JTextHelper::hasAtlas() ? jf::JTextHelper::lineHeight() : 14.0f;
@@ -75,13 +106,13 @@ public:
         c.textCentered(w * 0.5f, pad + lh * 0.5f, m_label, st.LabelText);
 
         // Dial geometry
-        const float topY   = pad + lh + 6.0f;
+        const float topY   = pad + lh + 4.0f;
         const float availH = std::max(40.0f, h - topY - pad);
         const float availW = std::max(40.0f, w - pad * 2.0f);
-        const float r      = std::min(availW * 0.44f, availH * 0.48f);
+        const float r      = std::min(availW * 0.43f, availH * 0.47f);
         const float cx     = w * 0.5f;
-        const float cy     = topY + availH * 0.56f;
-        const float trackW = std::clamp(r * 0.16f, 5.0f, 11.0f);
+        const float cy     = topY + availH * 0.55f;
+        const float trackW = std::clamp(r * 0.16f, 5.0f, 10.0f);
 
         constexpr float kStartDeg = 135.0f;
         constexpr float kSweepDeg = 270.0f;
@@ -90,40 +121,44 @@ public:
         c.arc(cx, cy, r, kStartDeg, kStartDeg + kSweepDeg, st.Surface3, trackW);
 
         const double span = std::max(1e-6, m_max - m_min);
+        const float zoneR = r + trackW * 0.55f;
 
-        // Optional warning & danger zone highlights along outer edge of track
-        if (m_hasZones && m_warn > m_min && m_warn < m_max) {
-            const float wPct = static_cast<float>(std::clamp((m_warn - m_min) / span, 0.0, 1.0));
-            const float dPct = static_cast<float>(std::clamp((m_danger - m_min) / span, 0.0, 1.0));
-            const float zoneR = r + trackW * 0.55f;
-            if (dPct > wPct) {
-                c.arc(cx, cy, zoneR,
-                      kStartDeg + wPct * kSweepDeg,
-                      kStartDeg + dPct * kSweepDeg,
-                      st.Warning, 2.5f);
+        // Low-side warning & danger arc highlights
+        if (m_hasLow && m_lowWarn > m_min && m_lowWarn < m_max) {
+            const float ldPct = static_cast<float>(std::clamp((m_lowDanger - m_min) / span, 0.0, 1.0));
+            const float lwPct = static_cast<float>(std::clamp((m_lowWarn   - m_min) / span, 0.0, 1.0));
+            if (ldPct > 0.01f) {
+                c.arc(cx, cy, zoneR, kStartDeg, kStartDeg + ldPct * kSweepDeg, st.Danger, 2.5f);
             }
-            if (dPct < 1.0f) {
-                c.arc(cx, cy, zoneR,
-                      kStartDeg + dPct * kSweepDeg,
-                      kStartDeg + kSweepDeg,
-                      st.Danger, 2.5f);
+            if (lwPct > ldPct) {
+                c.arc(cx, cy, zoneR, kStartDeg + ldPct * kSweepDeg, kStartDeg + lwPct * kSweepDeg, st.Warning, 2.5f);
             }
         }
 
-        // Active sweep arc & needle indicator
-        const uint8_t* activeCol = st.Accent;
+        // High-side warning & danger arc highlights
+        if (m_hasHigh && m_highWarn > m_min && m_highWarn < m_max) {
+            const float hwPct = static_cast<float>(std::clamp((m_highWarn   - m_min) / span, 0.0, 1.0));
+            const float hdPct = static_cast<float>(std::clamp((m_highDanger - m_min) / span, 0.0, 1.0));
+            if (hdPct > hwPct) {
+                c.arc(cx, cy, zoneR, kStartDeg + hwPct * kSweepDeg, kStartDeg + hdPct * kSweepDeg, st.Warning, 2.5f);
+            }
+            if (hdPct < 0.99f) {
+                c.arc(cx, cy, zoneR, kStartDeg + hdPct * kSweepDeg, kStartDeg + kSweepDeg, st.Danger, 2.5f);
+            }
+        }
+
+        // Active sweep arc & needle
+        const uint8_t* activeCol = (alert == AlertLevel::Danger)  ? st.Danger
+                                 : (alert == AlertLevel::Warning) ? st.Warning
+                                 : (m_hasLow || m_hasHigh)        ? st.Success
+                                 : st.Accent;
+
         if (m_hasValue) {
             const double pct = std::clamp((m_value - m_min) / span, 0.0, 1.0);
-            if (m_hasZones) {
-                if (m_value >= m_danger)      activeCol = st.Danger;
-                else if (m_value >= m_warn)   activeCol = st.Warning;
-                else                          activeCol = st.Success;
-            }
             const float endDeg = kStartDeg + static_cast<float>(pct) * kSweepDeg;
             if (endDeg > kStartDeg + 0.5f) {
                 c.arc(cx, cy, r, kStartDeg, endDeg, activeCol, trackW);
             }
-            // Needle tip
             const float rad = endDeg * static_cast<float>(M_PI) / 180.0f;
             const float nx1 = cx + std::cos(rad) * (r * 0.45f);
             const float ny1 = cy + std::sin(rad) * (r * 0.45f);
@@ -139,13 +174,22 @@ public:
         } else {
             std::snprintf(valBuf, sizeof(valBuf), "--");
         }
-        c.textCentered(cx, cy - lh * 0.1f, valBuf, m_hasValue ? st.TextPrimary : st.MutedText);
+        const uint8_t* valCol = !m_hasValue                 ? st.MutedText
+                              : (alert == AlertLevel::Danger)  ? st.Danger
+                              : (alert == AlertLevel::Warning) ? st.Warning
+                              : st.TextPrimary;
+        c.textCentered(cx, cy - lh * 0.1f, valBuf, valCol);
         c.textCentered(cx, cy + lh * 0.95f, m_unit, st.TextSecondary);
 
-        // Min / max scale captions near bottom of arc
-        char minBuf[16], maxBuf[16];
-        std::snprintf(minBuf, sizeof(minBuf), "%.0f", m_min);
-        std::snprintf(maxBuf, sizeof(maxBuf), "%.0f", m_max);
+        // Min / max scale labels
+        char minBuf[20], maxBuf[20];
+        if (m_max >= 10000.0) {
+            std::snprintf(minBuf, sizeof(minBuf), "%.0fk", m_min / 1000.0);
+            std::snprintf(maxBuf, sizeof(maxBuf), "%.0fk", m_max / 1000.0);
+        } else {
+            std::snprintf(minBuf, sizeof(minBuf), "%.0f", m_min);
+            std::snprintf(maxBuf, sizeof(maxBuf), "%.0f", m_max);
+        }
         c.text(pad, h - pad - lh, minBuf, st.MutedText);
         float maxW = jf::JTextHelper::hasAtlas() ? jf::JTextHelper::measureWidth(maxBuf) : 24.0f;
         c.text(w - pad - maxW, h - pad - lh, maxBuf, st.MutedText);
@@ -157,9 +201,12 @@ private:
     double      m_min{0.0};
     double      m_max{100.0};
     int         m_decimals{0};
-    double      m_warn{0.0};
-    double      m_danger{0.0};
-    bool        m_hasZones{false};
+    double      m_lowWarn{0.0};
+    double      m_lowDanger{0.0};
+    bool        m_hasLow{false};
+    double      m_highWarn{0.0};
+    double      m_highDanger{0.0};
+    bool        m_hasHigh{false};
     double      m_value{0.0};
     bool        m_hasValue{false};
 };

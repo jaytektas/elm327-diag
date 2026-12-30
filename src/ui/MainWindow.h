@@ -4,14 +4,17 @@
 #include "GaugeWidget.h"
 #include "StatusBannerWidget.h"
 #include "../obd/ElmSession.h"
+#include "../obd/MonitorConfig.h"
 #include "../transport/BluetoothDiscovery.h"
 
 #include <j/app/JAppWindow.h>
 #include <j/core/GenesisComponents.h>
 #include <j/core/JButton.h>
+#include <j/core/JCheckBox.h>
 #include <j/core/JComboBox.h>
 #include <j/core/JContainer.h>
 #include <j/core/JDataGrid.h>
+#include <j/core/JDoubleSpinBox.h>
 #include <j/core/JLabel.h>
 #include <j/core/JLineEdit.h>
 #include <j/core/JTabWidget.h>
@@ -52,11 +55,18 @@ private:
 
     void buildToolbar();
     void buildDashboardTab();
+    void buildMonitorsTab();
     void buildChartsTab();
     void buildDtcTab();
     void buildReadinessTab();
     void buildConsoleTab();
     void wireSessionCallbacks();
+
+    void applyMonitorRulesToGauges();
+    void refreshMonitorsTable();
+    void loadRuleIntoEditor(int ruleIdx);
+    void saveEditorIntoRule();
+    void appendAlertEvents(const std::vector<AlertEvent>& events);
 
     void populateTargetCombo(const std::vector<BluetoothDeviceInfo>& btDevices,
                              const std::vector<std::string>& serialNodes);
@@ -94,7 +104,7 @@ private:
     StatusBannerWidget*             m_banner{nullptr};
     jf::JTabWidget*                 m_tabs{nullptr};
 
-    // Tab 1: Live Dashboard
+    // Tab 1: Live Dashboard (8 configurable gauges in 4x2 grid)
     std::unique_ptr<jf::JContainer> m_dashPage;
     GaugeWidget* m_rpmGauge{nullptr};
     GaugeWidget* m_speedGauge{nullptr};
@@ -102,7 +112,28 @@ private:
     GaugeWidget* m_loadGauge{nullptr};
     GaugeWidget* m_throttleGauge{nullptr};
     GaugeWidget* m_mapGauge{nullptr};
+    GaugeWidget* m_railGauge{nullptr};
+    GaugeWidget* m_voltGauge{nullptr};
     jf::JDataGrid* m_sensorGrid{nullptr};
+
+    // Tab 2: Monitors & Alerts (configurable warnings & ranges)
+    MonitorConfig m_monitors;
+    std::string   m_monitorsPath;
+    int           m_selectedRuleIdx{0};
+    std::unique_ptr<jf::JContainer> m_monitorPage;
+    jf::JComboBox*      m_presetCombo{nullptr};
+    jf::JDataGrid*      m_monitorGrid{nullptr};
+    jf::JLabel*         m_ruleEditTitle{nullptr};
+    jf::JCheckBox*      m_ruleEnabledChk{nullptr};
+    jf::JCheckBox*      m_ruleHasLowChk{nullptr};
+    jf::JCheckBox*      m_ruleHasHighChk{nullptr};
+    jf::JDoubleSpinBox* m_ruleMinSpin{nullptr};
+    jf::JDoubleSpinBox* m_ruleMaxSpin{nullptr};
+    jf::JDoubleSpinBox* m_ruleLowWarnSpin{nullptr};
+    jf::JDoubleSpinBox* m_ruleLowDangerSpin{nullptr};
+    jf::JDoubleSpinBox* m_ruleHighWarnSpin{nullptr};
+    jf::JDoubleSpinBox* m_ruleHighDangerSpin{nullptr};
+    jf::JTextArea*      m_alertLog{nullptr};
 
     // Tab 2: Live Charts
     std::unique_ptr<jf::JContainer> m_chartPage;

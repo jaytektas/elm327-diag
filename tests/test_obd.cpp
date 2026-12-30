@@ -1,5 +1,6 @@
 #include "obd/CsvLogger.h"
 #include "obd/DtcDatabase.h"
+#include "obd/MonitorConfig.h"
 #include "obd/ObdDecoder.h"
 #include "transport/SimulatorTransport.h"
 
@@ -160,6 +161,50 @@ void testSimulatorAndCsv() {
     std::filesystem::remove_all(tmpDir);
 }
 
+void testMonitorsAndPersistence() {
+    MonitorConfig mc;
+    mc.applyPreset(MonitorPreset::DieselBreakIn);
+    assert(mc.findRule(0x05) != nullptr);
+    assert(mc.findRule(0x23) != nullptr);
+    assert(mc.findRule(0x42) != nullptr);
+
+    // Coolant 98 C -> HIGH WARN (>= 96), then 106 C -> HIGH DANGER (>= 104), then 88 C -> Ok (but latched Danger!)
+    std::vector<AlertEvent> ev;
+    mc.evaluate({{0x05, "COOLANT", "Coolant", "C", 98.0, 98.0, 98.0, 1.0, true}}, ev);
+    assert(mc.highestActiveLevel() == AlertLevel::Warning);
+    assert(ev.size() == 1);
+
+    ev.clear();
+    mc.evaluate({{0x05, "COOLANT", "Coolant", "C", 106.0, 98.0, 106.0, 2.0, true}}, ev);
+    assert(mc.highestActiveLevel() == AlertLevel::Danger);
+    assert(ev.size() == 1);
+
+    ev.clear();
+    mc.evaluate({{0x05, "COOLANT", "Coolant", "C", 88.0, 88.0, 106.0, 3.0, true}}, ev);
+    assert(mc.highestActiveLevel() == AlertLevel::Ok);
+    assert(mc.highestLatchedLevel() == AlertLevel::Danger);
+
+    mc.acknowledgeLatched();
+    assert(mc.highestLatchedLevel() == AlertLevel::Ok);
+
+    // Low battery voltage alert (< 11.7V -> Danger)
+    ev.clear();
+    mc.evaluateBatteryVoltage(11.4, ev);
+    assert(mc.highestActiveLevel() == AlertLevel::Danger);
+    assert(ev.size() == 1);
+
+    // JSON round-trip persistence
+    mc.findRule(0x05)->highWarn = 94.5;
+    const std::string cfgPath = "/tmp/elm327_test_monitors.json";
+    assert(mc.saveToFile(cfgPath));
+
+    MonitorConfig mc2;
+    mc2.applyPreset(MonitorPreset::PetrolStd);
+    assert(mc2.loadFromFile(cfgPath));
+    assert(approx(mc2.findRule(0x05)->highWarn, 94.5));
+    std::filesystem::remove(cfgPath);
+}
+
 } // namespace
 
 int main() {
@@ -167,6 +212,7 @@ int main() {
     testDtcDecoding();
     testMultiFrameVinAndReadiness();
     testSimulatorAndCsv();
-    std::cout << "[test_obd] All OBD-II decoder, simulator & CSV tests PASSED.\n";
+    testMonitorsAndPersistence();
+    std::cout << "[test_obd] All OBD-II decoder, monitor, simulator & CSV tests PASSED.\n";
     return 0;
 }

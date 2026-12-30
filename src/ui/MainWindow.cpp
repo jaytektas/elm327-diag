@@ -32,6 +32,13 @@ std::string defaultLogDir() {
     return "./logs";
 }
 
+std::string defaultMonitorsPath() {
+    if (const char* home = std::getenv("HOME"); home && *home) {
+        return std::string(home) + "/.config/elm327-diag/monitors.json";
+    }
+    return "./monitors.json";
+}
+
 jf::JColor colorFromStyle(const uint8_t rgba[4]) {
     return jf::rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
 }
@@ -43,6 +50,11 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
                        std::function<void()> onCheckUpdates)
     : m_app(app), m_win(win), m_graph(app.sceneGraph()), m_onCheckUpdates(std::move(onCheckUpdates))
 {
+    m_monitorsPath = defaultMonitorsPath();
+    if (!m_monitors.loadFromFile(m_monitorsPath)) {
+        m_monitors.applyPreset(MonitorPreset::DieselBreakIn);
+    }
+
     buildToolbar();
 
     const float pad = jf::JStyle::current().fieldPadding;
@@ -62,16 +74,22 @@ MainWindow::MainWindow(jf::JGuiApplication& app,
     m_tabs = m_rootContainer->add(std::move(tabs));
 
     buildDashboardTab();
+    buildMonitorsTab();
     buildChartsTab();
     buildDtcTab();
     buildReadinessTab();
     buildConsoleTab();
 
     m_tabs->addTab("Live Dashboard", m_dashPage.get());
+    m_tabs->addTab("Monitors & Alerts", m_monitorPage.get());
     m_tabs->addTab("Telemetry Charts", m_chartPage.get());
     m_tabs->addTab("Fault Codes (DTCs)", m_dtcPage.get());
     m_tabs->addTab("Readiness & ECU", m_readinessPage.get());
     m_tabs->addTab("Raw AT/OBD Console", m_consolePage.get());
+
+    applyMonitorRulesToGauges();
+    refreshMonitorsTable();
+    loadRuleIntoEditor(0);
 
     m_win.setCentralWidget(m_rootContainer.get());
 
@@ -125,7 +143,7 @@ void MainWindow::buildToolbar() {
         if (m_session.isConnected()) {
             m_win.showStatus("Reading stored/pending/permanent DTCs and freeze frame...", 3000);
             m_session.requestDtcAndFreezeFrame();
-            m_tabs->setActiveTab(2);
+            m_tabs->setActiveTab(3);
         } else {
             m_win.showStatus("Connect to an adapter first.", 2500);
         }
@@ -154,21 +172,23 @@ void MainWindow::buildDashboardTab() {
               ->setAlignItems(jf::JAlignItems::Stretch)
               ->setShrinkStretchyFirst(true);
 
-    // Top row: 6 radial automotive gauges in a 3x2 grid
+    // Top: 8 radial automotive gauges in a 4x2 grid (all driven by MonitorConfig rules)
     auto gaugeGrid = std::make_unique<jf::JContainer>(m_graph);
     gaugeGrid->setLayoutMode(jf::JLayoutMode::Grid)
-             ->setColumns(3)
+             ->setColumns(4)
              ->setGap(pad);
-    m_graph.getLayout(gaugeGrid->getNodeId()).minHeight = 320.0f;
+    m_graph.getLayout(gaugeGrid->getNodeId()).minHeight = 300.0f;
     gaugeGrid->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     gaugeGrid->setVSizePolicy(jf::JSizePolicyMode::Preferred, 0);
 
-    m_rpmGauge      = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Engine RPM",     "rpm",   0, 7000, 0, 5500, 6300, true));
-    m_speedGauge    = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Vehicle Speed",  "km/h",  0,  200, 0,  130,  160, true));
-    m_coolantGauge  = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Coolant Temp",   "C",   -20,  125, 1,  102,  112, true));
-    m_loadGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Engine Load",    "%",     0,  100, 1,   80,   92, true));
-    m_throttleGauge = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Throttle Pos.",  "%",     0,  100, 1,   85,   95, false));
-    m_mapGauge      = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Intake MAP",     "kPa",   0,  255, 0,  180,  220, true));
+    m_rpmGauge      = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Engine RPM",        "rpm",  0,   5000, 0,   3200,   3800, true));
+    m_speedGauge    = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Vehicle Speed",     "km/h", 0,    180, 0,    115,    135, true));
+    m_coolantGauge  = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Coolant Temp",      "C",    0,    120, 1,     96,    104, true));
+    m_loadGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Engine Load",       "%",    0,    100, 1,     82,     93, true));
+    m_throttleGauge = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Accel Pedal / TPS", "%",    0,    100, 1,     90,     98, false));
+    m_mapGauge      = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Intake MAP",        "kPa",  0,    255, 0,    205,    230, true));
+    m_railGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Fuel Rail Press.",  "kPa",  0, 170000, 0, 145000, 160000, true));
+    m_voltGauge     = gaugeGrid->add(std::make_unique<GaugeWidget>(m_graph, "Battery Voltage",   "V",    9,     16, 2,   14.8,   15.3, true));
 
     m_dashPage->add(std::move(gaugeGrid));
 
@@ -189,6 +209,151 @@ void MainWindow::buildDashboardTab() {
     grid->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     grid->setVSizePolicy(jf::JSizePolicyMode::Expanding, 1);
     m_sensorGrid = m_dashPage->add(std::move(grid));
+}
+
+void MainWindow::buildMonitorsTab() {
+    const float pad = jf::JStyle::current().fieldPadding;
+
+    m_monitorPage = std::make_unique<jf::JContainer>(m_graph);
+    m_monitorPage->setLayoutMode(jf::JLayoutMode::Flex)
+                 ->setDirection(jf::JFlexDirection::Column)
+                 ->setGap(pad * 0.75f)
+                 ->setPadding(jf::JEdges(pad))
+                 ->setAlignItems(jf::JAlignItems::Stretch)
+                 ->setShrinkStretchyFirst(true);
+
+    // Preset & alert acknowledgement strip
+    auto topRow = std::make_unique<jf::JContainer>(m_graph);
+    topRow->setLayoutMode(jf::JLayoutMode::Flex)
+          ->setDirection(jf::JFlexDirection::JRow)
+          ->setGap(pad)
+          ->setAlignItems(jf::JAlignItems::Center);
+    m_graph.getLayout(topRow->getNodeId()).boundingBox.height = jf::JStyle::current().controlHeight + 6.0f;
+    topRow->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
+
+    topRow->add(std::make_unique<jf::JLabel>(m_graph, "Profile Preset:", 100.0f));
+    auto pCombo = std::make_unique<jf::JComboBox>(
+        m_graph,
+        std::vector<std::string>{
+            MonitorConfig::presetName(MonitorPreset::DieselBreakIn),
+            MonitorConfig::presetName(MonitorPreset::DieselNormal),
+            MonitorConfig::presetName(MonitorPreset::PetrolStd)
+        },
+        245.0f);
+    pCombo->setMode(jf::JComboBoxMode::Popup);
+    pCombo->setCurrentIndex(0);
+    m_presetCombo = topRow->add(std::move(pCombo));
+
+    auto applyPresetBtn = std::make_unique<jf::JButton>(m_graph, "Apply Preset", 110.0f);
+    applyPresetBtn->onClicked.connect([this] {
+        int idx = std::clamp(m_presetCombo->currentIndex(), 0, 2);
+        auto preset = static_cast<MonitorPreset>(idx);
+        m_monitors.applyPreset(preset);
+        m_monitors.saveToFile(m_monitorsPath);
+        applyMonitorRulesToGauges();
+        refreshMonitorsTable();
+        loadRuleIntoEditor(std::min(m_selectedRuleIdx, static_cast<int>(m_monitors.rules().size()) - 1));
+        refreshBanner();
+        m_win.showStatus(std::string("Applied monitor preset: ") + MonitorConfig::presetName(preset), 3500);
+    });
+    topRow->add(std::move(applyPresetBtn));
+
+    auto ackBtn = std::make_unique<jf::JButton>(m_graph, "Acknowledge Alerts", 145.0f);
+    ackBtn->onClicked.connect([this] {
+        m_monitors.acknowledgeLatched();
+        refreshMonitorsTable();
+        refreshBanner();
+        m_win.showStatus("Latched monitor alerts acknowledged.", 2500);
+    });
+    topRow->add(std::move(ackBtn));
+
+    auto clearLogBtn = std::make_unique<jf::JButton>(m_graph, "Clear Alert Log", 120.0f);
+    clearLogBtn->onClicked.connect([this] {
+        if (m_alertLog) m_alertLog->setText("");
+    });
+    topRow->add(std::move(clearLogBtn));
+
+    m_monitorPage->add(std::move(topRow));
+
+    m_monitorPage->add(std::make_unique<jf::JLabel>(
+        m_graph,
+        "Click any sensor row below to customize its gauge scale (Min..Max) and Low/High Warning & Danger alerts. Changes save automatically and update the Dashboard gauges live.",
+        1040.0f));
+
+    // Monitor table
+    auto mGrid = std::make_unique<jf::JDataGrid>(
+        m_graph,
+        std::vector<std::string>{"Sensor", "Watch", "Live", "Status", "Scale (Min..Max)", "Low Warn / Danger", "High Warn / Danger", "Latched Peak"});
+    mGrid->setColumnWidths({190.f, 65.f, 95.f, 80.f, 145.f, 145.f, 155.f, 145.f});
+    mGrid->setColumnAlignments({
+        jf::JDataGrid::ColAlign::Left,
+        jf::JDataGrid::ColAlign::Center,
+        jf::JDataGrid::ColAlign::Right,
+        jf::JDataGrid::ColAlign::Center,
+        jf::JDataGrid::ColAlign::Right,
+        jf::JDataGrid::ColAlign::Right,
+        jf::JDataGrid::ColAlign::Right,
+        jf::JDataGrid::ColAlign::Left
+    });
+    mGrid->setColumnsResizable(true);
+    mGrid->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    mGrid->setVSizePolicy(jf::JSizePolicyMode::Expanding, 2);
+    mGrid->onSelectionChanged.connect([this](int row) {
+        if (row >= 0 && row < static_cast<int>(m_monitors.rules().size())) {
+            loadRuleIntoEditor(row);
+        }
+    });
+    m_monitorGrid = m_monitorPage->add(std::move(mGrid));
+
+    // Rule Editor Row 1: selected sensor name + toggles
+    auto editRow1 = std::make_unique<jf::JContainer>(m_graph);
+    editRow1->setLayoutMode(jf::JLayoutMode::Flex)
+            ->setDirection(jf::JFlexDirection::JRow)
+            ->setGap(pad)
+            ->setAlignItems(jf::JAlignItems::Center);
+    m_graph.getLayout(editRow1->getNodeId()).boundingBox.height = jf::JStyle::current().controlHeight + 4.0f;
+    editRow1->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
+
+    m_ruleEditTitle  = editRow1->add(std::make_unique<jf::JLabel>(m_graph, "Editing: Coolant Temperature", 250.0f));
+    m_ruleEnabledChk = editRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Monitor Active", 130.0f));
+    m_ruleHasLowChk  = editRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "Low Alerts", 110.0f));
+    m_ruleHasHighChk = editRow1->add(std::make_unique<jf::JCheckBox>(m_graph, "High Alerts", 110.0f));
+
+    auto saveRuleBtn = std::make_unique<jf::JButton>(m_graph, "Apply & Save Rule", 145.0f);
+    saveRuleBtn->onClicked.connect([this] { saveEditorIntoRule(); });
+    editRow1->add(std::move(saveRuleBtn));
+    m_monitorPage->add(std::move(editRow1));
+
+    // Rule Editor Row 2: numeric thresholds (Min, Max, Low Warn, Low Danger, High Warn, High Danger)
+    auto editRow2 = std::make_unique<jf::JContainer>(m_graph);
+    editRow2->setLayoutMode(jf::JLayoutMode::Flex)
+            ->setDirection(jf::JFlexDirection::JRow)
+            ->setGap(pad * 0.7f)
+            ->setAlignItems(jf::JAlignItems::Center);
+    m_graph.getLayout(editRow2->getNodeId()).boundingBox.height = jf::JStyle::current().controlHeight + 6.0f;
+    editRow2->setVSizePolicy(jf::JSizePolicyMode::Fixed, 0);
+
+    auto addSpin = [&](const char* lbl, float lw) -> jf::JDoubleSpinBox* {
+        editRow2->add(std::make_unique<jf::JLabel>(m_graph, lbl, lw));
+        return editRow2->add(std::make_unique<jf::JDoubleSpinBox>(m_graph, -500.0, 250000.0, 1.0, 1, 96.0f));
+    };
+
+    m_ruleMinSpin        = addSpin("Min:", 34.0f);
+    m_ruleMaxSpin        = addSpin("Max:", 36.0f);
+    m_ruleLowWarnSpin    = addSpin("Low Warn:", 68.0f);
+    m_ruleLowDangerSpin  = addSpin("Low Dng:", 62.0f);
+    m_ruleHighWarnSpin   = addSpin("Hi Warn:", 60.0f);
+    m_ruleHighDangerSpin = addSpin("Hi Dng:", 54.0f);
+    m_monitorPage->add(std::move(editRow2));
+
+    // Alert history log
+    m_monitorPage->add(std::make_unique<jf::JLabel>(m_graph, "Alert Event Log (recorded whenever a monitored sensor crosses Warning or Danger):", 700.0f));
+    auto alog = std::make_unique<jf::JTextArea>(m_graph, "No alerts triggered yet — all monitored sensors within safe range.", 800.0f, 110.0f);
+    alog->setReadOnly(true);
+    alog->setMouseSelection(true);
+    alog->setHSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    alog->setVSizePolicy(jf::JSizePolicyMode::Expanding, 1);
+    m_alertLog = m_monitorPage->add(std::move(alog));
 }
 
 void MainWindow::buildChartsTab() {
@@ -567,6 +732,8 @@ void MainWindow::wireSessionCallbacks() {
                 m_hasRpm = false;
                 m_lastRpm = 0.0;
                 m_lastInfo = VehicleInfo{};
+                m_monitors.resetRuntime();
+                refreshMonitorsTable();
                 break;
             case ElmSession::State::Error:
                 m_lastError = msg;
@@ -584,6 +751,13 @@ void MainWindow::wireSessionCallbacks() {
 
     m_session.onVehicleInfo = [this](VehicleInfo info) {
         updateVehicleDisplay(info);
+        if (info.hasBatteryVolts) {
+            if (m_voltGauge) m_voltGauge->setValue(info.batteryVolts);
+            std::vector<AlertEvent> ev;
+            m_monitors.evaluateBatteryVoltage(info.batteryVolts, ev);
+            appendAlertEvents(ev);
+            refreshMonitorsTable();
+        }
         refreshBanner();
     };
 
@@ -771,7 +945,7 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
         const PidDefinition* def = ObdDecoder::findPid(s.pid);
         int dec = def ? def->decimals : 2;
 
-        // Update 6 primary dashboard gauges (supports both gasoline Throttle 0x11 and diesel Pedal D 0x49)
+        // Update 8 primary dashboard gauges (supports gasoline Throttle 0x11 & diesel Pedal D 0x49)
         switch (s.pid) {
             case 0x0C: {
                 const bool wasRunning = m_hasRpm && m_lastRpm > 100.0;
@@ -794,6 +968,8 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
                 m_throttleGauge->setValue(s.value);
                 break;
             case 0x0B: m_mapGauge->setValue(s.value); break;
+            case 0x23: if (m_railGauge) m_railGauge->setValue(s.value); break;
+            case 0x42: if (m_voltGauge) m_voltGauge->setValue(s.value); break;
             default: break;
         }
 
@@ -822,6 +998,16 @@ void MainWindow::updateLiveDisplay(const std::vector<LiveSample>& samples, doubl
     m_sensorGrid->setRows(rows);
     if (!m_chartPaused) {
         m_chartWidget->invalidateChart();
+    }
+
+    // Evaluate configurable monitor rules & update alert table / banner
+    std::vector<AlertEvent> newEvents;
+    const AlertLevel prevHighest = m_monitors.highestActiveLevel();
+    m_monitors.evaluate(samples, newEvents);
+    appendAlertEvents(newEvents);
+    refreshMonitorsTable();
+    if (!newEvents.empty() || m_monitors.highestActiveLevel() != prevHighest) {
+        refreshBanner();
     }
 }
 
@@ -1067,19 +1253,163 @@ void MainWindow::refreshBanner() {
     if (!m_lastInfo.protocol.empty()) head += "  —  " + m_lastInfo.protocol;
     if (!m_lastInfo.vin.empty())      head += "  |  VIN: " + m_lastInfo.vin;
 
+    // Prioritize live/latched Monitor Danger/Warning alerts right in the top banner!
+    std::string alertMsg;
+    const AlertLevel activeLvl  = m_monitors.highestActiveLevel(&alertMsg);
+    std::string latchedMsg;
+    const AlertLevel latchedLvl = m_monitors.highestLatchedLevel(&latchedMsg);
+
+    if (activeLvl == AlertLevel::Danger) {
+        m_banner->setBanner(StatusBannerWidget::Severity::Danger,
+                            "MONITOR DANGER ALERT — " + alertMsg,
+                            "Check 'Monitors & Alerts' tab or Live Dashboard immediately!");
+        return;
+    }
+    if (activeLvl == AlertLevel::Warning) {
+        m_banner->setBanner(StatusBannerWidget::Severity::Warning,
+                            "MONITOR WARNING — " + alertMsg,
+                            "Check 'Monitors & Alerts' tab to inspect thresholds or acknowledge.");
+        return;
+    }
+    if (latchedLvl != AlertLevel::Ok) {
+        m_banner->setBanner(
+            latchedLvl == AlertLevel::Danger ? StatusBannerWidget::Severity::Danger : StatusBannerWidget::Severity::Warning,
+            "Latched Monitor Alert — " + latchedMsg,
+            "Value returned to normal range. Open 'Monitors & Alerts' and click 'Acknowledge Alerts' to clear.");
+        return;
+    }
+
     if (m_milOn || m_lastDtcCount > 0) {
         std::string detail = std::string(m_milOn ? "Check Engine Light (MIL) is ON  |  " : "") +
             std::to_string(m_lastDtcCount) + " fault code(s) found. Open 'Fault Codes (DTCs)' to inspect or clear (turn engine OFF, key ON to clear).";
         m_banner->setBanner(StatusBannerWidget::Severity::Warning, head, detail);
     } else {
-        std::string detail = "Check Engine Light (MIL): OFF  |  0 fault codes  |  " +
-            std::to_string(m_lastInfo.supportedPids.size()) + " supported live PIDs.";
+        std::string detail = "Check Engine Light (MIL): OFF  |  0 fault codes  |  All monitors OK  |  " +
+            std::to_string(m_lastInfo.supportedPids.size()) + " supported PIDs";
         if (m_hasRpm && m_lastRpm > 100.0) {
             detail += "  |  Engine running (" + fmtNum(m_lastRpm, 0) + " RPM)";
         } else {
             detail += "  |  Ignition ON (Engine OFF)";
         }
         m_banner->setBanner(StatusBannerWidget::Severity::Success, head, detail);
+    }
+}
+
+void MainWindow::applyMonitorRulesToGauges() {
+    auto apply = [this](GaugeWidget* g, uint8_t pid) {
+        if (!g) return;
+        if (const MonitorRule* r = m_monitors.findRule(pid)) g->applyRule(*r);
+    };
+    apply(m_rpmGauge,     0x0C);
+    apply(m_speedGauge,   0x0D);
+    apply(m_coolantGauge, 0x05);
+    apply(m_loadGauge,    0x04);
+    if (const MonitorRule* r = m_monitors.findRule(0x49))      m_throttleGauge->applyRule(*r);
+    else if (const MonitorRule* r2 = m_monitors.findRule(0x11)) m_throttleGauge->applyRule(*r2);
+    apply(m_mapGauge,     0x0B);
+    apply(m_railGauge,    0x23);
+    apply(m_voltGauge,    0x42);
+}
+
+void MainWindow::refreshMonitorsTable() {
+    if (!m_monitorGrid) return;
+    const auto& st = jf::JStyle::current();
+
+    std::vector<std::vector<std::string>> rows;
+    std::vector<jf::JDataGrid::RowTint> tints;
+    rows.reserve(m_monitors.rules().size());
+    tints.reserve(m_monitors.rules().size());
+
+    for (const auto& r : m_monitors.rules()) {
+        const MonitorRuntimeState* rt = m_monitors.runtimeState(r.pid);
+        std::string liveStr = (rt && rt->hasValue) ? (fmtNum(rt->lastValue, r.decimals) + " " + r.unit) : "--";
+
+        std::string statusStr = "Off";
+        AlertLevel effective = AlertLevel::Ok;
+        if (r.enabled) {
+            if (!rt || !rt->hasValue) {
+                statusStr = "Waiting";
+            } else {
+                effective = std::max(rt->currentLevel, rt->latchedLevel);
+                if (rt->currentLevel == AlertLevel::Danger)       statusStr = "DANGER";
+                else if (rt->currentLevel == AlertLevel::Warning) statusStr = "WARN";
+                else if (rt->latchedLevel == AlertLevel::Danger)  statusStr = "LATCH DNG";
+                else if (rt->latchedLevel == AlertLevel::Warning) statusStr = "LATCH WRN";
+                else                                              statusStr = "OK";
+            }
+        }
+
+        std::string rangeStr = fmtNum(r.minRange, r.decimals) + " .. " + fmtNum(r.maxRange, r.decimals);
+        std::string lowStr   = r.hasLow  ? (fmtNum(r.lowWarn, r.decimals)  + " / " + fmtNum(r.lowDanger, r.decimals))  : "--";
+        std::string highStr  = r.hasHigh ? (fmtNum(r.highWarn, r.decimals) + " / " + fmtNum(r.highDanger, r.decimals)) : "--";
+        std::string peakStr  = (rt && rt->latchedLevel != AlertLevel::Ok)
+            ? (fmtNum(rt->latchedValue, r.decimals) + " " + r.unit)
+            : "--";
+
+        rows.push_back({r.name, r.enabled ? "ON" : "Off", liveStr, statusStr, rangeStr, lowStr, highStr, peakStr});
+
+        if (!r.enabled) {
+            tints.push_back({0, 0, 0, 0});
+        } else if (effective == AlertLevel::Danger) {
+            tints.push_back({st.Danger[0], st.Danger[1], st.Danger[2], 55});
+        } else if (effective == AlertLevel::Warning) {
+            tints.push_back({st.Warning[0], st.Warning[1], st.Warning[2], 50});
+        } else if (rt && rt->hasValue) {
+            tints.push_back({st.Success[0], st.Success[1], st.Success[2], 25});
+        } else {
+            tints.push_back({0, 0, 0, 0});
+        }
+    }
+
+    m_monitorGrid->setRows(rows);
+    m_monitorGrid->setRowTints(std::move(tints));
+}
+
+void MainWindow::loadRuleIntoEditor(int ruleIdx) {
+    const auto& rules = m_monitors.rules();
+    if (ruleIdx < 0 || ruleIdx >= static_cast<int>(rules.size())) return;
+    m_selectedRuleIdx = ruleIdx;
+    const auto& r = rules[static_cast<size_t>(ruleIdx)];
+
+    if (m_ruleEditTitle)      m_ruleEditTitle->setText("Editing: " + r.name + " (" + r.unit + ")");
+    if (m_ruleEnabledChk)     m_ruleEnabledChk->setChecked(r.enabled);
+    if (m_ruleHasLowChk)      m_ruleHasLowChk->setChecked(r.hasLow);
+    if (m_ruleHasHighChk)     m_ruleHasHighChk->setChecked(r.hasHigh);
+    if (m_ruleMinSpin)        m_ruleMinSpin->setValue(r.minRange);
+    if (m_ruleMaxSpin)        m_ruleMaxSpin->setValue(r.maxRange);
+    if (m_ruleLowWarnSpin)    m_ruleLowWarnSpin->setValue(r.lowWarn);
+    if (m_ruleLowDangerSpin)  m_ruleLowDangerSpin->setValue(r.lowDanger);
+    if (m_ruleHighWarnSpin)   m_ruleHighWarnSpin->setValue(r.highWarn);
+    if (m_ruleHighDangerSpin) m_ruleHighDangerSpin->setValue(r.highDanger);
+}
+
+void MainWindow::saveEditorIntoRule() {
+    auto& rules = m_monitors.rules();
+    if (m_selectedRuleIdx < 0 || m_selectedRuleIdx >= static_cast<int>(rules.size())) return;
+    auto& r = rules[static_cast<size_t>(m_selectedRuleIdx)];
+
+    r.enabled    = m_ruleEnabledChk->isChecked();
+    r.hasLow     = m_ruleHasLowChk->isChecked();
+    r.hasHigh    = m_ruleHasHighChk->isChecked();
+    r.minRange   = m_ruleMinSpin->value();
+    r.maxRange   = std::max(r.minRange + 1.0, m_ruleMaxSpin->value());
+    r.lowWarn    = m_ruleLowWarnSpin->value();
+    r.lowDanger  = m_ruleLowDangerSpin->value();
+    r.highWarn   = m_ruleHighWarnSpin->value();
+    r.highDanger = m_ruleHighDangerSpin->value();
+
+    m_monitors.saveToFile(m_monitorsPath);
+    applyMonitorRulesToGauges();
+    refreshMonitorsTable();
+    refreshBanner();
+    m_win.showStatus("Saved monitor rule for " + r.name + " -> " + m_monitorsPath, 3500);
+}
+
+void MainWindow::appendAlertEvents(const std::vector<AlertEvent>& events) {
+    if (!m_alertLog || events.empty()) return;
+    for (const auto& ev : events) {
+        std::string tag = (ev.level == AlertLevel::Danger) ? "[DANGER] " : "[WARN]   ";
+        m_alertLog->appendText("[" + ev.timestamp + "] " + tag + ev.message + "\n");
     }
 }
 
